@@ -1,0 +1,77 @@
+# 依赖目录
+node_modules/
+
+# 环境变量文件（包含敏感信息：数据库密码、JWT密钥、加密密钥等）
+.env
+.env.bak
+.env.bak*
+.env.local
+.env.*.local
+
+# 日志文件
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 运行时数据
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# 上传的文件（用户数据）
+uploads/
+!uploads/.gitkeep
+
+# 数据库备份
+*.sql
+*.sql.gz
+
+# 编辑器/IDE 配置
+.vscode/
+.idea/
+.trae/
+*.swp
+*.swo
+*~
+
+# 操作系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 构建输出
+dist/
+build/
+
+# 缓存
+.cache/
+.npm/
+.eslintcache
+
+# 测试覆盖率
+coverage/
+.nyc_output/
+
+# PM2 配置（ecosystem.config.js 可能含环境变量，sample 为脱敏模板可入仓库）
+ecosystem.config.js
+
+# 临时文件
+tmp/
+temp/
+*.tmp
+
+# 项目特定敏感/本地文件
+backup-codes-*.txt
+log.txt
+nginx.txt
+
+# 证书与私钥（绝不入库，仅保留说明文档）
+certs/*.pem
+certs/*.srl
+ecosystem.config.js.bak
+
+# 服务器文件本地副本（仅供对比参考，不入仓库）
+post.lishuo.top/

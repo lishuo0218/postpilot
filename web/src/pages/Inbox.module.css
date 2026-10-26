@@ -1,0 +1,641 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-bottom: 64px;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ============ 工具栏 ============ */
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+
+.filterGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+}
+
+.filterBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.filterBtn:hover {
+  color: var(--text);
+}
+
+.filterActive {
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  color: var(--text-on-primary);
+  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.filterRight {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.accountSelectWrap {
+  width: 160px;
+  flex-shrink: 0;
+}
+
+.searchWrap {
+  min-width: 240px;
+  flex: 1;
+  max-width: 320px;
+}
+
+/* ============ 批量操作栏 ============ */
+.batchBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 10px 14px;
+  background: var(--primary-subtle);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(79, 70, 229, 0.20);
+  border-radius: var(--radius-md);
+  position: sticky;
+  top: var(--space-4);
+  z-index: var(--z-sticky);
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+}
+
+.selectAllLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.selectAllLabel input[type='checkbox'],
+.mailCheckbox,
+.selectAllRow input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.batchActions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.loadingState {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 80px 0;
+}
+
+.selectAllRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* ============ 邮件列表 ============ */
+.mailList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  overflow: hidden;
+}
+
+.mailItem {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-light);
+  cursor: pointer;
+  transition: background var(--transition-fast);
+  position: relative;
+}
+
+.mailItem:last-child {
+  border-bottom: none;
+}
+
+.mailItem:hover {
+  background: var(--bg-subtle);
+}
+
+.mailSelected {
+  background: var(--primary-subtle);
+}
+
+.mailSelected:hover {
+  background: rgba(79, 70, 229, 0.14);
+}
+
+.mailUnread {
+  background: rgba(79, 70, 229, 0.04);
+}
+
+.mailUnread:hover {
+  background: var(--primary-subtle);
+}
+
+.mailUnread::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: linear-gradient(180deg, var(--primary), var(--accent-2));
+}
+
+.mailAvatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  color: var(--text-on-primary);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px -2px rgba(79, 70, 229, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.mailContent {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mailTopRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mailFrom {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.mailUnread .mailFrom {
+  font-weight: 700;
+}
+
+.mailAttachIcon {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.mailDate {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.mailSubject {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mailUnread .mailSubject {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.unreadDot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  flex-shrink: 0;
+}
+
+.mailPreview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ============ 邮件详情 ============ */
+.detailLoading {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 80px 0;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.detailSubject {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: var(--tracking-tight);
+  line-height: var(--lh-snug);
+  word-break: break-word;
+}
+
+.detailMeta {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-light);
+  flex-wrap: wrap;
+}
+
+.detailSender {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.detailAvatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  color: var(--text-on-primary);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  flex-shrink: 0;
+  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.detailFromName {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.detailFromEmail {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+
+.detailMetaRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.detailDate {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.detailRecipients {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.detailLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-tertiary);
+  font-weight: 600;
+  margin-right: 2px;
+}
+
+.detailAttachments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.attachmentList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.attachmentItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  transition: all var(--transition-fast);
+  cursor: pointer;
+}
+
+.attachmentItem:hover {
+  border-color: var(--accent-ring);
+  background: var(--primary-subtle);
+}
+
+.attachmentItem svg {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.attachmentName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachmentSize {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.detailBody {
+  margin-top: var(--space-2);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.detailFrame {
+  width: 100%;
+  min-height: 400px;
+  border: none;
+  display: block;
+}
+
+.detailText {
+  margin: 0;
+  padding: 16px;
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-relaxed);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ============ 表单 ============ */
+.formBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* ---------- 开关组件 ---------- */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  cursor: pointer;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.slider {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-sunken);
+  border-radius: var(--radius-full);
+  transition: all var(--transition-base);
+}
+
+.slider::before {
+  content: '';
+  position: absolute;
+  height: 18px;
+  width: 18px;
+  left: 3px;
+  bottom: 3px;
+  background: var(--bg-surface);
+  border-radius: 50%;
+  transition: all var(--transition-base);
+  box-shadow: var(--shadow-xs);
+}
+
+.switch input:checked + .slider {
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+}
+
+.switch input:checked + .slider::before {
+  transform: translateX(20px);
+}
+
+/* ---------- 同步信息 ---------- */
+.syncInfo {
+  margin-top: var(--space-3);
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--glass-strong);
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  border: 1px solid var(--border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.syncInfo p {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.syncError {
+  color: var(--danger) !important;
+  font-weight: 600;
+}
+
+/* ---------- 转发表单 ---------- */
+.forwardForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.forwardHint {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 768px) {
+  .headerActions {
+    width: 100%;
+  }
+
+  .headerActions > button {
+    flex: 1;
+  }
+
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filterGroup {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .filterBtn {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .filterRight {
+    width: 100%;
+  }
+
+  .accountSelectWrap {
+    flex: 1;
+    width: auto;
+  }
+
+  .searchWrap {
+    max-width: none;
+  }
+
+  .batchBar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+
+  .batchActions {
+    justify-content: stretch;
+  }
+
+  .batchActions > button {
+    flex: 1;
+  }
+
+  .mailItem {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .mailAvatar {
+    width: 32px;
+    height: 32px;
+    font-size: var(--fs-xs);
+  }
+
+  .detailMeta {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .detailMetaRight {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 480px) {
+  .mailItem {
+    flex-wrap: wrap;
+  }
+
+  .mailContent {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .mailPreview {
+    flex-basis: 100%;
+  }
+}

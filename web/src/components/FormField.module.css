@@ -1,0 +1,116 @@
+.field {
+  margin-bottom: 20px;
+}
+
+.label {
+  display: block;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+  letter-spacing: var(--tracking-wide);
+}
+
+.required {
+  color: var(--danger);
+  margin-left: 2px;
+}
+
+.hint {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  margin-top: 5px;
+}
+
+.error {
+  font-size: var(--fs-xs);
+  color: var(--danger);
+  margin-top: 5px;
+}
+
+/* ---------- 控件 ---------- */
+.control {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--input-bg);
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  transition: border-color var(--transition-base), background var(--transition-base), box-shadow var(--transition-base);
+  outline: none;
+  line-height: 1.5;
+}
+
+.control::placeholder {
+  color: var(--text-tertiary);
+}
+
+.control:focus {
+  border-color: var(--primary);
+  background: var(--input-bg-focus);
+  box-shadow: 0 0 0 4px var(--accent-ring);
+}
+
+.invalid {
+  border-color: var(--danger);
+}
+
+.invalid:focus {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 4px var(--danger-light);
+}
+
+/* ---------- 尺寸 ---------- */
+.size_sm {
+  padding: 6px 10px;
+  font-size: var(--fs-xs);
+}
+
+.size_md {
+  padding: 9px 12px;
+  font-size: var(--fs-sm);
+}
+
+.size_lg {
+  padding: 12px 14px;
+  font-size: var(--fs-md);
+}
+
+/* ---------- Textarea ---------- */
+.textarea {
+  min-height: 200px;
+  resize: vertical;
+  line-height: var(--lh-normal);
+}
+
+/* ---------- Select ---------- */
+.select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239aa0b4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  padding-right: 36px;
+  cursor: pointer;
+}
+
+/* ---------- 表单行 ---------- */
+.row {
+  display: flex;
+  gap: 16px;
+}
+
+.row > * {
+  flex: 1;
+}
+
+@media (max-width: 768px) {
+  .row {
+    flex-direction: column;
+    gap: 0;
+  }
+}

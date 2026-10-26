@@ -1,0 +1,142 @@
+.layout {
+  display: flex;
+  min-height: 100vh;
+  background: transparent;
+}
+
+.mainWrapper {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ---------- 主内容区 ---------- */
+.mainContent {
+  flex: 1;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+}
+
+.contentInner {
+  max-width: var(--content-max-width);
+  margin: 0 auto;
+  padding: 32px;
+}
+
+/* ---------- 移动端遮罩 ---------- */
+.overlay {
+  display: none;
+}
+
+/* ---------- 移动端顶栏 ---------- */
+.mobileTopbar {
+  display: none;
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1023px) {
+  .layout {
+    flex-direction: column;
+    min-height: 100vh;
+  }
+
+  /* 移动端改为页面级滚动：mainWrapper 不限制高度，mainContent 不裁剪 */
+  .mainWrapper {
+    height: auto;
+    overflow: visible;
+    flex: 1;
+  }
+
+  .mainContent {
+    overflow: visible;
+    flex: none;
+  }
+
+  .mobileTopbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: var(--glass-strong);
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    border-bottom: 1px solid var(--border-line);
+    box-shadow: inset 0 1px 0 var(--inset-hi), 0 1px 0 var(--border-line), 0 8px 28px -12px rgba(20, 20, 40, 0.18);
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    z-index: var(--z-sticky);
+  }
+
+  .mobileBrand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .mobileLogo {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+  }
+
+  .mobileTitle {
+    font-size: var(--fs-md);
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: var(--tracking-tight);
+    background: linear-gradient(135deg, var(--primary), var(--accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .mobileMenuBtn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-md);
+    color: var(--text-secondary);
+    transition: all var(--transition-fast);
+  }
+
+  .mobileMenuBtn:hover {
+    background: var(--btn-bg-hover);
+    color: var(--text);
+  }
+
+  .overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 16, 32, 0.4);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    z-index: calc(var(--z-sidebar) - 1);
+    animation: overlayFadeIn 200ms var(--ease-out-quart) both;
+  }
+
+  @keyframes overlayFadeIn {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  .contentInner {
+    padding: 20px 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .contentInner {
+    padding: 16px 12px;
+  }
+}

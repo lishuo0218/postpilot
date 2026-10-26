@@ -1,0 +1,527 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-bottom: 64px;
+}
+
+/* ---------- 页头操作 ---------- */
+.headerActions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ---------- 双栏布局 ---------- */
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 340px;
+  gap: var(--space-8);
+  align-items: start;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  position: sticky;
+  top: var(--space-6);
+}
+
+/* ---------- 字段块 ---------- */
+.fieldBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.fieldLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: var(--tracking-wide);
+}
+
+.fieldLabel svg {
+  color: var(--text-tertiary);
+}
+
+.inlinePreviewBtn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  transition: all var(--transition-fast);
+}
+
+.inlinePreviewBtn:hover {
+  background: var(--bg-subtle);
+  color: var(--primary);
+}
+
+/* ---------- 正文区提示与禁用 ---------- */
+.bodyHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--primary-subtle);
+  color: var(--primary);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.bodyHint svg {
+  color: var(--primary);
+}
+
+.bodyDisabled {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 32px 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  text-align: center;
+  min-height: 200px;
+}
+
+.bodyDisabled svg {
+  color: var(--warning);
+}
+
+.bodyDisabled p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.bodyDisabled code {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-subtle);
+  color: var(--primary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+
+.bodyDisabledHint {
+  font-size: var(--fs-xs) !important;
+  color: var(--text-tertiary) !important;
+}
+
+/* ---------- 主题输入框 ---------- */
+.subjectInput {
+  width: 100%;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-family: var(--font-sans);
+  transition: all var(--transition-fast);
+  outline: none;
+}
+
+.subjectInput::placeholder {
+  color: var(--text-tertiary);
+}
+
+.subjectInput:focus {
+  border-color: var(--primary);
+  background: var(--input-bg-focus);
+  box-shadow: 0 0 0 4px var(--accent-ring);
+}
+
+/* ---------- 收件人统一容器 ---------- */
+.recipientBlock {
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-glass);
+  box-shadow: var(--shadow-xs), inset 0 1px 0 var(--inset-hi);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.recipientBlock:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 4px var(--accent-ring), inset 0 1px 0 var(--inset-hi);
+}
+
+.recipientRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: 8px 12px;
+}
+
+.recipientRow + .recipientRow {
+  border-top: 1px solid var(--border-light);
+}
+
+.recipientLabel {
+  display: inline-flex;
+  align-items: center;
+  min-width: 56px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: var(--tracking-wide);
+  flex-shrink: 0;
+}
+
+.recipientPickerBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.recipientPickerBtn:hover {
+  background: var(--primary-subtle);
+  color: var(--primary);
+}
+
+.recipientToggleRow {
+  display: flex;
+  gap: 4px;
+  padding: 6px 12px;
+  border-top: 1px dashed var(--border-light);
+}
+
+.recipientToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.recipientToggleBtn:hover {
+  background: var(--primary-subtle);
+  color: var(--primary);
+}
+
+/* ---------- AI 卡片入口 ---------- */
+.aiCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(
+    135deg,
+    var(--primary-subtle),
+    var(--primary-light)
+  );
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(79, 70, 229, 0.15);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  text-align: left;
+  cursor: pointer;
+  transition: all var(--transition-base);
+  position: relative;
+  overflow: hidden;
+}
+
+.aiCard::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    transparent,
+    rgba(79, 70, 229, 0.04)
+  );
+  opacity: 0;
+  transition: opacity var(--transition-base);
+}
+
+.aiCard:hover {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.aiCard:hover::before {
+  opacity: 1;
+}
+
+.aiCardIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  color: var(--text-on-primary);
+  flex-shrink: 0;
+  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.aiCardBody {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.aiCardTitle {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: var(--tracking-tight);
+}
+
+.aiCardDesc {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.aiCard > svg:last-child {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+/* ---------- 右栏区块 ---------- */
+.sideBlock {
+  position: relative;
+  /* backdrop-filter 会形成独立堆叠上下文，需显式设置 z-index 才能让后续兄弟不遮挡内部下拉 */
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--glass-strong);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-light);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+}
+
+/* 模板区块提升层级：让内部下拉浮层能盖过后续兄弟（附件、发送区） */
+.sideBlockFloating {
+  z-index: 2;
+}
+
+.sideBlockHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sideBlockTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: var(--tracking-wide);
+}
+
+.sideBlockTitle svg {
+  color: var(--text-tertiary);
+}
+
+.sideLink {
+  font-size: var(--fs-xs);
+  color: var(--primary);
+  font-weight: 500;
+  transition: opacity var(--transition-fast);
+}
+
+.sideLink:hover {
+  opacity: 0.7;
+}
+
+/* ---------- 模板操作 ---------- */
+.templateActions {
+  display: flex;
+  gap: 6px;
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--border-light);
+}
+
+/* ---------- 发送区 ---------- */
+.sendBlock {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--glass-strong);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-light);
+  box-shadow: var(--shadow-md), inset 0 1px 0 var(--inset-hi);
+}
+
+.sendBtnRow {
+  display: flex;
+  gap: 8px;
+}
+
+/* 定时发送 */
+.scheduleRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.scheduleInputWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  transition: all var(--transition-fast);
+}
+
+.scheduleInputWrap:focus-within {
+  border-color: var(--primary);
+  background: var(--input-bg-focus);
+  box-shadow: 0 0 0 4px var(--accent-ring);
+}
+
+.scheduleInputWrap svg {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.scheduleInput {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-family: var(--font-sans);
+  outline: none;
+  min-width: 0;
+}
+
+/* 发送状态摘要 */
+.sendSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--border-light);
+}
+
+.summaryLoading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.summaryItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+
+.summaryItem svg {
+  color: var(--text-tertiary);
+}
+
+/* ---------- 响应式：平板 ---------- */
+@media (max-width: 1024px) {
+  .grid {
+    grid-template-columns: 1fr 300px;
+    gap: var(--space-6);
+  }
+}
+
+/* ---------- 响应式：移动端 ---------- */
+@media (max-width: 768px) {
+  .page {
+    gap: var(--space-4);
+  }
+
+  .grid {
+    grid-template-columns: 1fr;
+    gap: var(--space-5);
+  }
+
+  .side {
+    position: static;
+    order: 2;
+  }
+
+  .main {
+    order: 1;
+  }
+
+  .headerActions {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .aiCard {
+    padding: 12px 14px;
+  }
+
+  .sideBlock,
+  .sendBlock {
+    padding: var(--space-3);
+  }
+}

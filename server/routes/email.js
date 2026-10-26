@@ -1,0 +1,558 @@
+const express = require('express');
+const crypto = require('crypto');
+const path = require('path');
+const fs = require('fs');
+const nodemailer = require('nodemailer');
+const multer = require('multer');
+const { pool } = require('../config/database');
+const { decrypt } = require('../utils/encryption');
+const { scheduleTask, cancelTimer, rescheduleTask } = require('../utils/scheduler');
+const { deleteSentEmailsFromServer } = require('../utils/sentSync');
+const { getRecipientName, extractEmailAddress } = require('../utils/recipientHelper');
+const { authMiddleware } = require('../middleware/auth');
+
+const router = express.Router();
+
+// multer 配置：邮件附件上传
+const uploadsDir = path.join(__dirname, '..', '..', 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+const storage = multer.diskStorage({
+  destination: function (req, file, cb) {
+    cb(null, uploadsDir);
+  },
+  filename: function (req, file, cb) {
+    // multer 默认以 latin1 解码 originalname，中文文件名会乱码，需转回 utf8
+    file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    const ext = path.extname(file.originalname);
+    const baseName = path.basename(file.originalname, ext);
+    cb(null, baseName + '-' + uniqueSuffix + ext);
+  }
+});
+
+const upload = multer({
+  storage: storage,
+  limits: {
+    fileSize: 50 * 1024 * 1024
+  }
+});
+
+// 1x1 透明 PNG 图片
+const TRACKING_PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64'
+);
+
+// 追踪像素端点（无需认证，必须在 authMiddleware 之前）
+router.get('/track/:trackingId', async (req, res) => {
+  try {
+    const { trackingId } = req.params;
+
+    const [rows] = await pool.query(
+      'SELECT id, is_read, last_read_at FROM email_logs WHERE tracking_id = ?',
+      [trackingId]
+    );
+
+    if (rows.length > 0) {
+      const row = rows[0];
+      const now = new Date();
+      const oneMinuteAgo = new Date(now.getTime() - 60 * 1000);
+
+      // 时间窗口去重：如果上次阅读时间在1分钟以内，忽略本次请求
+      if (row.is_read === 1 && row.last_read_at && new Date(row.last_read_at) > oneMinuteAgo) {
+        // 在去重窗口内，不计数，直接返回像素
+      } else if (row.is_read === 0) {
+        await pool.query(
+          'UPDATE email_logs SET is_read = 1, read_count = read_count + 1, first_read_at = NOW(), last_read_at = NOW() WHERE tracking_id = ?',
+          [trackingId]
+        );
+      } else {
+        await pool.query(
+          'UPDATE email_logs SET read_count = read_count + 1, last_read_at = NOW() WHERE tracking_id = ?',
+          [trackingId]
+        );
+      }
+    }
+  } catch (err) {
+    console.error('追踪像素处理失败:', err);
+  }
+
+  res.set('Content-Type', 'image/png');
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.send(TRACKING_PIXEL);
+});
+
+// 以下路由需要认证
+router.use(authMiddleware);
+
+// 获取追踪基础URL
+function getTrackingBaseUrl(req) {
+  if (process.env.TRACKING_BASE_URL) {
+    return process.env.TRACKING_BASE_URL.replace(/\/+$/, '');
+  }
+  if (req) {
+    return req.protocol + '://' + req.get('host');
+  }
+  return 'http://localhost:' + (process.env.PORT || 2269);
+}
+
+// 生成追踪像素HTML
+function generateTrackingPixelHtml(trackingId, req) {
+  const baseUrl = getTrackingBaseUrl(req);
+  const trackingUrl = baseUrl + '/api/email/track/' + trackingId;
+  return '<img src="' + trackingUrl + '" width="1" height="1" alt="" style="display:none;border:0;outline:none;text-decoration:none;opacity:0;">';
+}
+
+// 在HTML邮件中嵌入追踪像素
+function embedTrackingPixel(html, trackingId, req) {
+  const pixelHtml = generateTrackingPixelHtml(trackingId, req);
+  if (html.toLowerCase().includes('</body>')) {
+    return html.replace(/<\/body>/i, pixelHtml + '</body>');
+  }
+  return html + pixelHtml;
+}
+
+// 解析收件人列表（支持逗号分隔）
+function parseRecipients(recipientsStr) {
+  if (!recipientsStr) return [];
+  return recipientsStr.split(',').map(function (r) { return r.trim(); }).filter(function (r) { return r.length > 0; });
+}
+
+// 替换模板中的 {{recipient_name}} 变量
+function replaceRecipientName(html, name) {
+  return html.replace(/\{\{recipient_name\}\}/g, name || '');
+}
+
+// 构建附件列表（供 nodemailer 使用）
+function buildAttachments(files) {
+  if (!files || files.length === 0) return [];
+  return files.map(function (f) {
+    return {
+      filename: f.originalname,
+      path: f.path
+    };
+  });
+}
+
+// 构建附件信息（供数据库存储）
+function buildAttachmentsInfo(files) {
+  if (!files || files.length === 0) return null;
+  return JSON.stringify(files.map(function (f) {
+    return {
+      originalName: f.originalname,
+      filename: f.filename,
+      size: f.size
+    };
+  }));
+}
+
+// 清理上传的临时文件（发送失败时调用）
+function cleanupFiles(files) {
+  if (!files || files.length === 0) return;
+  files.forEach(function (f) {
+    try {
+      if (fs.existsSync(f.path)) {
+        fs.unlinkSync(f.path);
+      }
+    } catch (e) {
+      console.error('清理附件文件失败:', e);
+    }
+  });
+}
+
+// 发送邮件
+router.post('/send', upload.array('attachments', 20), async (req, res) => {
+  try {
+    const { smtpConfigId, to, cc, bcc, subject, body, isHtml } = req.body;
+
+    if (!smtpConfigId) {
+      cleanupFiles(req.files);
+      return res.status(400).json({ error: '请选择SMTP配置' });
+    }
+    if (!to) {
+      cleanupFiles(req.files);
+      return res.status(400).json({ error: '收件人不能为空' });
+    }
+    if (!subject) {
+      cleanupFiles(req.files);
+      return res.status(400).json({ error: '邮件主题不能为空' });
+    }
+
+    // 检查附件总大小
+    if (req.files && req.files.length > 0) {
+      var totalSize = 0;
+      req.files.forEach(function (f) { totalSize += f.size; });
+      if (totalSize > 50 * 1024 * 1024) {
+        cleanupFiles(req.files);
+        return res.status(400).json({ error: '附件总大小不能超过50MB' });
+      }
+    }
+
+    const [configs] = await pool.query(
+      'SELECT * FROM smtp_configs WHERE id = ? AND user_id = ?',
+      [smtpConfigId, req.user.id]
+    );
+
+    if (configs.length === 0) {
+      cleanupFiles(req.files);
+      return res.status(404).json({ error: 'SMTP配置不存在' });
+    }
+
+    const config = configs[0];
+    const password = decrypt(config.password_encrypted, config.encryption_iv);
+
+    const transporter = nodemailer.createTransport({
+      host: config.host,
+      port: config.port,
+      secure: config.secure === 1,
+      auth: {
+        user: config.username,
+        pass: password
+      }
+    });
+
+    const fromEmail = config.sender_name ? '"' + config.sender_name + '" <' + config.username + '>' : config.username;
+    const attachments = buildAttachments(req.files);
+    const attachmentsInfo = buildAttachmentsInfo(req.files);
+
+    if (isHtml === 'true' || isHtml === true) {
+      // HTML邮件：拆分发送，嵌入追踪像素
+      const allRecipients = parseRecipients(to);
+      const ccRecipients = parseRecipients(cc);
+      const bccRecipients = parseRecipients(bcc);
+      const batchId = crypto.randomUUID();
+      const logIds = [];
+
+      // 解析前端传来的收件人姓名映射
+      var recipientNamesMap = {};
+      if (req.body.recipientNames) {
+        try {
+          recipientNamesMap = JSON.parse(req.body.recipientNames);
+        } catch (e) {
+          recipientNamesMap = {};
+        }
+      }
+
+      // 合并所有收件人（to + cc + bcc），每人单独发送
+      const allTargets = []
+        .concat(allRecipients.map(function (r) { return { email: r, type: 'to' }; }))
+        .concat(ccRecipients.map(function (r) { return { email: r, type: 'cc' }; }))
+        .concat(bccRecipients.map(function (r) { return { email: r, type: 'bcc' }; }));
+
+      for (const target of allTargets) {
+        const trackingId = crypto.randomUUID();
+
+        // 根据收件人邮箱获取姓名，替换 {{recipient_name}}
+        const targetEmail = extractEmailAddress(target.email);
+        const recipientName = await getRecipientName(targetEmail, req.user.id, recipientNamesMap);
+        const personalizedHtml = replaceRecipientName(body, recipientName);
+        const trackedHtml = embedTrackingPixel(personalizedHtml, trackingId, req);
+
+        const mailOptions = {
+          from: fromEmail,
+          to: target.email,
+          subject: subject,
+          html: trackedHtml,
+          attachments: attachments
+        };
+
+        const info = await transporter.sendMail(mailOptions);
+
+        const [result] = await pool.query(
+          'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, tracking_id, trackable, batch_id, attachments, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            req.user.id,
+            smtpConfigId,
+            config.username,
+            target.email,
+            null,
+            null,
+            subject,
+            null,
+            trackedHtml,
+            'success',
+            trackingId,
+            1,
+            batchId,
+            attachmentsInfo,
+            info.messageId || null
+          ]
+        );
+        logIds.push(result.insertId);
+      }
+
+      transporter.close();
+      // 发送成功，清理本地附件文件
+      cleanupFiles(req.files);
+      res.json({ message: '邮件发送成功', logIds: logIds, batchId: batchId });
+    } else {
+      // 纯文本邮件：不拆分，不追踪
+      const mailOptions = {
+        from: fromEmail,
+        to: to,
+        cc: cc || undefined,
+        bcc: bcc || undefined,
+        subject: subject,
+        text: body,
+        attachments: attachments
+      };
+
+      const info = await transporter.sendMail(mailOptions);
+      transporter.close();
+
+      // 发送成功，清理本地附件文件
+      cleanupFiles(req.files);
+
+      await pool.query(
+        'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, trackable, attachments, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [
+          req.user.id,
+          smtpConfigId,
+          config.username,
+          to,
+          cc || null,
+          bcc || null,
+          subject,
+          body,
+          null,
+          'success',
+          0,
+          attachmentsInfo,
+          info.messageId || null
+        ]
+      );
+
+      res.json({ message: '邮件发送成功', messageId: info.messageId });
+    }
+  } catch (err) {
+    console.error('邮件发送失败:', err);
+    cleanupFiles(req.files);
+
+    try {
+      await pool.query(
+        'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, subject, status, error_message, trackable) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [req.user.id, req.body.smtpConfigId || null, null, req.body.to || null, req.body.subject || null, 'failed', err.message, 0]
+      );
+    } catch (logErr) {
+      console.error('记录发送日志失败:', logErr);
+    }
+
+    res.status(500).json({ error: '邮件发送失败: ' + err.message });
+  }
+});
+
+// 获取发送记录（按批次分组）
+router.get('/logs', async (req, res) => {
+  try {
+    const page = parseInt(req.query.page) || 1;
+    const pageSize = parseInt(req.query.pageSize) || 20;
+    const offset = (page - 1) * pageSize;
+    const filter = req.query.filter; // all | normal | forward（普通发送/自动转发筛选）
+
+    // 构造筛选条件
+    let whereSql = 'WHERE user_id = ?';
+    const params = [req.user.id];
+    if (filter === 'normal') {
+      whereSql += ' AND (is_forward = 0 OR is_forward IS NULL)';
+    } else if (filter === 'forward') {
+      whereSql += ' AND is_forward = 1';
+    }
+
+    // 获取分组后的记录（按 batch_id 分组，无 batch_id 的单独成组）
+    const [logs] = await pool.query(
+      'SELECT id, user_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, error_message, scheduled_at, sent_at, tracking_id, is_read, read_count, first_read_at, last_read_at, trackable, batch_id, attachments, is_forward, source, folder_name FROM email_logs ' + whereSql + ' ORDER BY COALESCE(scheduled_at, sent_at) DESC LIMIT ? OFFSET ?',
+      params.concat([pageSize, offset])
+    );
+
+    const [countResult] = await pool.query(
+      'SELECT COUNT(*) as total FROM email_logs ' + whereSql,
+      params
+    );
+
+    // 按 batch_id 分组
+    var groupedLogs = [];
+    var batchMap = {};
+
+    logs.forEach(function (log) {
+      var groupKey = log.batch_id || ('single_' + log.id);
+      if (batchMap[groupKey]) {
+        batchMap[groupKey].recipients.push(log);
+      } else {
+        var group = {
+          batchId: log.batch_id || null,
+          subject: log.subject,
+          fromEmail: log.from_email,
+          status: log.status,
+          errorMessage: log.error_message,
+          scheduledAt: log.scheduled_at,
+          sentAt: log.sent_at,
+          trackable: log.trackable,
+          isForward: log.is_forward === 1,
+          source: log.source || 'local',
+          folderName: log.folder_name || null,
+          bodyHtml: log.body_html || null,
+          bodyText: log.body_text || null,
+          attachments: log.attachments ? (typeof log.attachments === 'string' ? JSON.parse(log.attachments) : log.attachments) : null,
+          recipients: [log]
+        };
+        batchMap[groupKey] = group;
+        groupedLogs.push(group);
+      }
+    });
+
+    // 为每个分组计算汇总信息
+    groupedLogs.forEach(function (group) {
+      var totalRecipients = group.recipients.length;
+      var readCount = 0;
+      var trackableCount = 0;
+
+      group.recipients.forEach(function (r) {
+        if (r.trackable === 1) trackableCount++;
+        if (r.is_read === 1) readCount++;
+      });
+
+      group.totalRecipients = totalRecipients;
+      group.readCount = readCount;
+      group.trackableCount = trackableCount;
+
+      // 汇总展示用的收件人列表
+      group.toEmails = group.recipients.map(function (r) { return r.to_email; }).join(', ');
+    });
+
+    res.json({
+      logs: groupedLogs,
+      pagination: {
+        page: page,
+        pageSize: pageSize,
+        total: countResult[0].total
+      }
+    });
+  } catch (err) {
+    console.error('获取发送记录失败:', err);
+    res.status(500).json({ error: '获取发送记录失败', detail: err.message });
+  }
+});
+
+// 获取批次追踪详情
+router.get('/logs/tracking/:batchId', async (req, res) => {
+  try {
+    const { batchId } = req.params;
+
+    const [logs] = await pool.query(
+      'SELECT id, to_email, is_read, read_count, first_read_at, last_read_at, trackable, tracking_id FROM email_logs WHERE batch_id = ? AND user_id = ?',
+      [batchId, req.user.id]
+    );
+
+    if (logs.length === 0) {
+      return res.status(404).json({ error: '记录不存在' });
+    }
+
+    res.json({ recipients: logs });
+  } catch (err) {
+    console.error('获取追踪详情失败:', err);
+    res.status(500).json({ error: '获取追踪详情失败' });
+  }
+});
+
+// 获取单条记录追踪详情
+router.get('/logs/tracking-single/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const [logs] = await pool.query(
+      'SELECT id, to_email, is_read, read_count, first_read_at, last_read_at, trackable, tracking_id FROM email_logs WHERE id = ? AND user_id = ?',
+      [id, req.user.id]
+    );
+
+    if (logs.length === 0) {
+      return res.status(404).json({ error: '记录不存在' });
+    }
+
+    res.json({ recipients: logs });
+  } catch (err) {
+    console.error('获取追踪详情失败:', err);
+    res.status(500).json({ error: '获取追踪详情失败' });
+  }
+});
+
+// 删除发送记录（支持单条和批量，物理删除）
+router.post('/logs/delete', async (req, res) => {
+  try {
+    const { ids, forceLocal } = req.body;
+
+    if (!ids || !Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: '请选择要删除的记录' });
+    }
+
+    // 验证所有记录都属于当前用户
+    const placeholders = ids.map(function () { return '?'; }).join(',');
+    const [rows] = await pool.query(
+      'SELECT id, status, batch_id, smtp_config_id, uid, folder_name, source FROM email_logs WHERE id IN (' + placeholders + ') AND user_id = ?',
+      ids.concat([req.user.id])
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: '记录不存在' });
+    }
+
+    // 收集需要取消定时器的记录ID
+    const pendingIds = rows.filter(function (r) { return r.status === 'pending'; }).map(function (r) { return r.id; });
+    pendingIds.forEach(function (id) {
+      cancelTimer(id);
+    });
+
+    const deleteIds = rows.map(function (r) { return r.id; });
+
+    // 除非用户强制只删本地，否则先尝试从邮件服务器删除
+    let serverResult = { successIds: [], failedIds: [], errors: [] };
+    if (!forceLocal) {
+      const recordsWithUid = rows.filter(function (r) {
+        return r.uid && r.folder_name && r.smtp_config_id;
+      });
+      if (recordsWithUid.length > 0) {
+        try {
+          serverResult = await deleteSentEmailsFromServer(req.user.id, recordsWithUid);
+        } catch (err) {
+          console.error('从邮件服务器删除失败:', err);
+          serverResult.failedIds = recordsWithUid.map(function (r) { return r.id; });
+          serverResult.errors = recordsWithUid.map(function (r) {
+            return { id: r.id, error: '服务器删除异常' };
+          });
+        }
+      }
+    }
+
+    // 如果有服务器删除失败且未强制删除本地，返回失败信息让用户决定
+    if (!forceLocal && serverResult.failedIds.length > 0) {
+      return res.status(409).json({
+        error: '部分邮件从服务器删除失败',
+        serverFailedIds: serverResult.failedIds,
+        serverErrors: serverResult.errors,
+        serverSuccessIds: serverResult.successIds,
+        totalIds: deleteIds
+      });
+    }
+
+    // 物理删除本地记录
+    const deletePlaceholders = deleteIds.map(function () { return '?'; }).join(',');
+    await pool.query(
+      'DELETE FROM email_logs WHERE id IN (' + deletePlaceholders + ') AND user_id = ?',
+      deleteIds.concat([req.user.id])
+    );
+
+    res.json({
+      message: '记录已删除',
+      deletedCount: rows.length,
+      serverDeletedCount: serverResult.successIds.length
+    });
+  } catch (err) {
+    console.error('删除发送记录失败:', err);
+    res.status(500).json({ error: '删除发送记录失败' });
+  }
+});
+
+module.exports = router;

@@ -1,0 +1,289 @@
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  width: var(--sidebar-width);
+  height: 100vh;
+  /* 渐变玻璃：上不透明下略透明，对齐相册弹窗质感方向 */
+  background: linear-gradient(180deg, var(--glass-strong), var(--glass));
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border-right: 1px solid var(--modal-border);
+  /* 顶边高光 + 右侧分隔线（不加光晕，主导航不需要浮动感） */
+  box-shadow: inset 0 1px 0 var(--inset-hi), inset -1px 0 0 var(--border-line);
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sidebar);
+  transition: width var(--transition-base);
+}
+
+/* 噪点纹理：极淡叠加在玻璃表面 */
+.sidebar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--noise-bg);
+  opacity: 0.03;
+  pointer-events: none;
+  mix-blend-mode: overlay;
+  z-index: 0;
+}
+
+.sidebar > * {
+  position: relative;
+  z-index: 1;
+}
+
+.collapsed {
+  width: var(--sidebar-collapsed-width);
+}
+
+/* ---------- 品牌区 ---------- */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 16px;
+  border-bottom: 1px solid var(--border-line);
+  gap: 8px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.logo {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  flex-shrink: 0;
+  box-shadow: var(--shadow-xs);
+}
+
+.title {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: var(--tracking-tight);
+  white-space: nowrap;
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.collapsed .title {
+  display: none;
+}
+
+.toggleBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.toggleBtn:hover {
+  background: var(--btn-bg-hover);
+  color: var(--text);
+}
+
+/* ---------- 导航区 ---------- */
+.nav {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ---------- 导航项 ---------- */
+.navItem {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  color: var(--sidebar-text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  transition: background var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.navItem:hover {
+  background: var(--sidebar-bg-hover);
+  color: var(--text);
+  transform: translateX(2px);
+}
+
+.active {
+  background: var(--primary-subtle);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent-ring);
+}
+
+.active::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 18px;
+  background: linear-gradient(180deg, var(--primary), var(--accent-2));
+  border-radius: 0 3px 3px 0;
+}
+
+.active:hover {
+  background: var(--primary-subtle);
+  color: var(--primary);
+}
+
+.navIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+
+.navLabel {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.collapsed .navLabel {
+  display: none;
+}
+
+/* ---------- Badge ---------- */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  color: var(--text-on-primary);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px -1px rgba(79, 70, 229, 0.45);
+}
+
+.collapsed .badge {
+  display: none;
+}
+
+/* ---------- Tooltip（折叠模式） ---------- */
+.tooltip {
+  display: none;
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-left: 12px;
+  padding: 6px 10px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-glass);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: var(--z-tooltip);
+  box-shadow: var(--shadow-md);
+}
+
+.collapsed .navItem:hover .tooltip {
+  display: block;
+  animation: tooltipIn 150ms var(--ease-out-quart) both;
+}
+
+@keyframes tooltipIn {
+  from {
+    opacity: 0;
+    transform: translateY(-50%) translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%) translateX(0);
+  }
+}
+
+/* ---------- 底部 ---------- */
+.footer {
+  padding: 10px;
+  border-top: 1px solid var(--border-line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.footer .navItem {
+  color: var(--text-tertiary);
+}
+
+.footer .navItem:hover {
+  color: var(--text);
+}
+
+/* 退出登录按钮单独的红色 hover 态 */
+.footer .navItem:last-child:hover {
+  color: var(--danger);
+  background: var(--danger-light);
+}
+
+/* ---------- 移动端 ---------- */
+@media (max-width: 1023px) {
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    transform: translateX(-100%);
+    transition: transform var(--transition-base);
+    /* 移动端展开时用 modal 深阴影，对齐弹窗质感 */
+    box-shadow: var(--modal-shadow), inset 0 1px 0 var(--inset-hi);
+  }
+
+  .collapsed {
+    width: var(--sidebar-width);
+  }
+
+  .mobileOpen {
+    transform: translateX(0);
+  }
+
+  .collapsed .navLabel,
+  .collapsed .title {
+    display: block;
+  }
+
+  .collapsed .tooltip {
+    display: none;
+  }
+}

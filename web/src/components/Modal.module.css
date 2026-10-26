@@ -1,0 +1,164 @@
+.overlay {
+  position: fixed;
+  inset: 0;
+  /* 对齐相册弹窗：遮罩更轻，模糊更小，让主体玻璃质感更突出 */
+  background: rgba(8, 9, 20, 0.45);
+  backdrop-filter: blur(10px) saturate(120%);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: var(--z-modal-backdrop);
+  padding: 20px;
+  animation: overlayIn 260ms var(--ease) both;
+}
+
+@keyframes overlayIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.modal {
+  position: relative;
+  /* 渐变玻璃主体：上亮下暗，质感更厚实 */
+  background: linear-gradient(180deg, var(--modal-bg-1), var(--modal-bg-2));
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border-radius: var(--radius-xl);
+  /* 双层深阴影 + 边框光晕 + 顶边高光 */
+  box-shadow: var(--modal-shadow), var(--modal-glow), inset 0 1px 0 var(--inset-hi);
+  border: 1px solid var(--modal-border);
+  width: 100%;
+  max-height: 90vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  z-index: var(--z-modal);
+  animation: modalIn 400ms var(--ease-overshoot) both;
+}
+
+/* 噪点纹理：极淡叠加在玻璃表面，增加真实材质感 */
+.modal::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--noise-bg);
+  opacity: 0.035;
+  pointer-events: none;
+  mix-blend-mode: overlay;
+  border-radius: inherit;
+  z-index: 0;
+}
+
+/* 确保子元素在噪点层之上 */
+.modal > * {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* ---------- 尺寸 ---------- */
+.sm {
+  max-width: 400px;
+}
+
+.md {
+  max-width: 520px;
+}
+
+.lg {
+  max-width: 720px;
+}
+
+.xl {
+  max-width: 960px;
+}
+
+/* ---------- 子结构 ---------- */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--border-line);
+  flex-shrink: 0;
+}
+
+.title {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: var(--tracking-tight);
+}
+
+.closeBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  color: var(--text-tertiary);
+  transition: all var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.closeBtn:hover {
+  background: var(--cancel-bg);
+  color: var(--text);
+}
+
+.body {
+  padding: 24px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 24px;
+  border-top: 1px solid var(--border-line);
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .overlay {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .modal {
+    max-width: 100%;
+    max-height: 92vh;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    animation: modalInMobile 360ms var(--ease-overshoot) both;
+  }
+
+  @keyframes modalInMobile {
+    from {
+      transform: translateY(100%);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
+  }
+}

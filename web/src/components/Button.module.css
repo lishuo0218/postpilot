@@ -1,0 +1,131 @@
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: var(--tracking-wide);
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background var(--transition-base), border-color var(--transition-base), color var(--transition-base), transform var(--transition-base), box-shadow var(--transition-base);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* ---------- 尺寸 ---------- */
+.sm {
+  padding: 6px 12px;
+  font-size: var(--fs-xs);
+}
+
+.md {
+  padding: 8px 14px;
+  font-size: var(--fs-sm);
+}
+
+.lg {
+  padding: 12px 20px;
+  font-size: var(--fs-md);
+}
+
+/* ---------- 变体 ---------- */
+.primary {
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  color: var(--text-on-primary);
+  border-color: transparent;
+  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.primary:hover:not(:disabled) {
+  box-shadow: 0 8px 22px -4px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.primary:active:not(:disabled) {
+  background: linear-gradient(135deg, var(--primary-active), var(--primary));
+}
+
+.danger {
+  background: linear-gradient(135deg, var(--danger), var(--danger-hover));
+  color: var(--text-inverse);
+  box-shadow: 0 4px 14px -3px rgba(225, 29, 72, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.danger:hover:not(:disabled) {
+  box-shadow: 0 8px 22px -4px rgba(225, 29, 72, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.outline {
+  background: var(--btn-bg);
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
+.outline:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--btn-bg-hover);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.ghost:hover:not(:disabled) {
+  background: var(--cancel-bg);
+  color: var(--text);
+}
+
+.subtle {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border-color: var(--border-light);
+}
+
+.subtle:hover:not(:disabled) {
+  background: var(--bg-sunken);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+/* ---------- 状态 ---------- */
+.block {
+  width: 100%;
+}
+
+.loading {
+  position: relative;
+}
+
+.spinner {
+  /* Spinner 颜色自动继承 */
+}
+
+.label {
+  /* 文字容器 */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: none;
+    transform: none !important;
+  }
+}

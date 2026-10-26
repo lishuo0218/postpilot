@@ -1,0 +1,502 @@
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const axios = require('axios');
+const { pool } = require('../config/database');
+const { authMiddleware, validateUserStatus, invalidateOidcSid } = require('../middleware/auth');
+
+const router = express.Router();
+
+const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'https://auth.ubte.cn';
+const SSO_API_KEY = process.env.SSO_API_KEY;
+
+// 单用户模式（见 .env SINGLE_USER_ID）：本系统仅一人使用
+const SINGLE_USER_ID = parseInt(process.env.SINGLE_USER_ID || '1', 10);
+
+const isProduction = process.env.NODE_ENV === 'production';
+
+const cookieOptions = {
+  httpOnly: true,
+  secure: isProduction,
+  sameSite: 'strict',
+  path: '/'
+};
+
+// ====== OIDC 授权码登录（认证中心统一认证，由 auth_mode 开关的 postoffice 键分流） ======
+// 与旧 SSO 链路的关键区别：code exchange + id_token 验签（RS256/JWKS）代替 /api/sso/verify，
+// 登录成功后仍签发与旧 SSO 完全一致的本地 JWT（access 24h + refresh 7d），前端/业务零改动。
+const OIDC_ISSUER = process.env.OIDC_ISSUER || AUTH_SERVICE_URL;
+const OIDC_CLIENT_ID = process.env.OIDC_CLIENT_ID;
+const OIDC_CLIENT_SECRET = process.env.OIDC_CLIENT_SECRET;
+// redirect_uri 固定常量：与 DB 注册值强绑定，禁止用 req.get('host') 动态拼接（Host 头可伪造）
+const OIDC_REDIRECT_URI = 'https://post.lishuo.top/api/auth/oidc/callback';
+
+// JWKS 缓存：1 小时 TTL；验签遇未知 kid 时强刷一次
+let oidcJwksCache = { keys: null, fetchedAt: 0 };
+const OIDC_JWKS_TTL_MS = 60 * 60 * 1000;
+async function refreshOidcJwks() {
+  const resp = await axios.get(OIDC_ISSUER + '/jwks', { timeout: 5000 });
+  oidcJwksCache = { keys: (resp.data && resp.data.keys) || [], fetchedAt: Date.now() };
+}
+async function getOidcSigningKey(kid) {
+  if (!oidcJwksCache.keys || Date.now() - oidcJwksCache.fetchedAt > OIDC_JWKS_TTL_MS) {
+    await refreshOidcJwks();
+  }
+  let jwk = oidcJwksCache.keys.find(function (k) { return k.kid === kid; });
+  if (!jwk) {
+    await refreshOidcJwks();
+    jwk = oidcJwksCache.keys.find(function (k) { return k.kid === kid; });
+  }
+  if (!jwk) throw new Error('JWKS 中无匹配 kid: ' + kid);
+  return crypto.createPublicKey({ key: jwk, format: 'jwk' });
+}
+
+// （旧 SSO 链路已随统一认证硬下线移除，auth_mode 开关机制同步退役；登录固定走 OIDC 链路）
+
+// OIDC 失败页（固定状态码不重定向，防登录回环）
+function sendOidcError(res, status, title, message) {
+  const color = status === 429 ? '#f39c12' : '#e74c3c';
+  res.status(status).send(`
+    <!DOCTYPE html>
+    <html><head><meta charset="utf-8"><title>${title}</title>
+    <style>body{font-family:system-ui;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5;color:#333}
+    .card{text-align:center;padding:40px;background:#fff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);max-width:400px}
+    h1{font-size:48px;margin:0;color:${color}}h2{font-size:18px;margin:12px 0}
+    p{color:#666;font-size:14px;margin:8px 0}a{color:#3498db;text-decoration:none}a:hover{text-decoration:underline}</style></head>
+    <body><div class="card"><h1>${status}</h1><h2>${title}</h2>
+    <p>${message}</p>
+    <p><a href="${AUTH_SERVICE_URL}/index.html">返回首页</a></p></div></body></html>
+  `);
+}
+
+// ====== OIDC 登录入口：生成 state/nonce/PKCE 并跳转认证中心授权端点 ======
+router.get('/oidc/login', async (req, res) => {
+  try {
+    if (!OIDC_CLIENT_ID || !OIDC_CLIENT_SECRET) {
+      return sendOidcError(res, 502, '认证配置错误', 'OIDC 客户端凭据未配置，请联系管理员');
+    }
+    const state = crypto.randomBytes(16).toString('hex');
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+
+    const cookieOpts = { httpOnly: true, secure: isProduction, sameSite: 'lax', path: '/', maxAge: 10 * 60 * 1000 };
+    res.cookie('oidc_state', state, cookieOpts);
+    res.cookie('oidc_nonce', nonce, cookieOpts);
+    res.cookie('oidc_verifier', codeVerifier, cookieOpts);
+
+    const params = [
+      'response_type=code',
+      'client_id=' + encodeURIComponent(OIDC_CLIENT_ID),
+      'redirect_uri=' + encodeURIComponent(OIDC_REDIRECT_URI),
+      'scope=' + encodeURIComponent('openid profile email'),
+      'state=' + state,
+      'nonce=' + nonce,
+      'code_challenge=' + codeChallenge,
+      'code_challenge_method=S256'
+    ];
+    res.redirect(OIDC_ISSUER + '/auth?' + params.join('&'));
+  } catch (err) {
+    console.error('OIDC login发起失败:', err.message);
+    sendOidcError(res, 502, '认证服务异常', '登录发起失败，请稍后重试');
+  }
+});
+
+// ====== OIDC 回调：code exchange → id_token 验签 → 签发本地 JWT（与旧 SSO 同构） ======
+router.get('/oidc/callback', async (req, res) => {
+  try {
+    const { code, state } = req.query;
+    const savedState = req.cookies.oidc_state;
+    res.clearCookie('oidc_state', { path: '/' });
+    res.clearCookie('oidc_verifier', { path: '/' });
+
+    // 认证中心显式拒绝（角色配置不通过等）
+    if (!code && req.query.error) {
+      console.error('OIDC 授权被拒绝:', req.query.error, req.query.error_description || '');
+      return sendOidcError(res, 403, '访问被拒绝', req.query.error_description || '您没有访问该系统的权限');
+    }
+    if (!code) {
+      return sendOidcError(res, 400, '回调参数缺失', '授权回调缺少 code 参数');
+    }
+
+    // state 强校验防 CSRF（与旧 SSO 同策略：固定错误页不重定向）
+    if (!savedState || state !== savedState) {
+      console.error('OIDC state验证失败：cookie缺失或state不匹配');
+      return sendOidcError(res, 400, '登录状态校验失败', '登录会话已过期或异常，请重新发起登录');
+    }
+
+    let tokenRes;
+    try {
+      tokenRes = await axios.post(
+        OIDC_ISSUER + '/token',
+        new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: String(code),
+          redirect_uri: OIDC_REDIRECT_URI,
+          code_verifier: req.cookies.oidc_verifier || ''
+        }).toString(),
+        {
+          timeout: 5000,
+          auth: { username: OIDC_CLIENT_ID, password: OIDC_CLIENT_SECRET },
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          validateStatus: function () { return true; }
+        }
+      );
+    } catch (axiosErr) {
+      console.error('OIDC token请求失败:', axiosErr.message);
+      return sendOidcError(res, 502, '认证服务不可达', '无法连接到认证服务，请稍后重试');
+    }
+
+    if (tokenRes.status !== 200 || !tokenRes.data || !tokenRes.data.id_token) {
+      console.error('OIDC token响应异常:', tokenRes.status, JSON.stringify(tokenRes.data || {}));
+      return sendOidcError(res, 502, '认证服务异常', '令牌交换失败，请稍后重试');
+    }
+
+    // id_token 验签（RS256 / JWKS）+ issuer/audience/nonce 校验
+    const idToken = tokenRes.data.id_token;
+    let claims;
+    try {
+      const header = jwt.decode(idToken, { complete: true }).header;
+      const publicKey = await getOidcSigningKey(header.kid);
+      claims = jwt.verify(idToken, publicKey, {
+        algorithms: ['RS256'],
+        issuer: OIDC_ISSUER,
+        audience: OIDC_CLIENT_ID,
+        clockTolerance: 5
+      });
+      res.clearCookie('oidc_nonce', { path: '/' });
+      if (claims.nonce !== req.cookies.oidc_nonce) {
+        console.error('OIDC nonce校验失败');
+        return sendOidcError(res, 400, '登录状态校验失败', '登录会话异常，请重新发起登录');
+      }
+    } catch (verifyErr) {
+      res.clearCookie('oidc_nonce', { path: '/' });
+      console.error('OIDC id_token验证失败:', verifyErr.message);
+      const isNonceErr = verifyErr.message && verifyErr.message.indexOf('nonce') !== -1;
+      if (!isNonceErr) {
+        return sendOidcError(res, 502, '认证服务异常', '身份凭证验证失败，请重新登录');
+      }
+      return sendOidcError(res, 400, '登录状态校验失败', '登录会话异常，请重新发起登录');
+    }
+
+    // 单用户模式：仅允许管理员本人完成登录（与旧 SSO 同校验，id 为认证中心用户 id）
+    if (parseInt(claims.sub, 10) !== SINGLE_USER_ID) {
+      console.error('OIDC 单用户校验拒绝: sub=' + claims.sub);
+      return sendOidcError(res, 403, '无权访问',
+        '邮局系统仅限管理员单人使用，当前账号（' + (claims.preferred_username || ('id=' + claims.sub)) + '）不在允许范围内。');
+    }
+
+    // 签发本地 JWT —— payload 与旧 SSO /sso/callback 完全一致，业务层零感知
+    const ssoUser = {
+      id: parseInt(claims.sub, 10),
+      username: claims.preferred_username,
+      nickname: claims.name || null,
+      email: claims.email || null,
+      role: Array.isArray(claims.roles) && claims.roles.length ? claims.roles[0] : 'user'
+    };
+    const oidcSid = claims.sid || undefined; // OP 会话 id：Back-Channel Logout 按 sid 撤销本地会话
+    const ssoRole = Array.isArray(claims.roles) && claims.roles.length ? claims.roles[0] : 'user';
+    const accessToken = jwt.sign(
+      { id: ssoUser.id, username: ssoUser.username, nickname: ssoUser.nickname, email: ssoUser.email, role: ssoRole, type: 'access', sid: oidcSid },
+      process.env.JWT_SECRET,
+      { expiresIn: '24h', issuer: 'post.lishuo.top' }
+    );
+    // 审计 C-1 修复：refresh 载荷补齐 role/nickname/email —— 刷新签发新 access token
+    // 时不再依赖缺失字段（原实现刷新后 role=undefined，角色校验路径失效）
+    const refreshToken = jwt.sign(
+      { id: ssoUser.id, username: ssoUser.username, nickname: ssoUser.nickname, email: ssoUser.email, role: ssoRole, type: 'refresh', sid: oidcSid },
+      process.env.JWT_SECRET,
+      { expiresIn: '7d', issuer: 'post.lishuo.top' }
+    );
+
+    res.cookie('token', accessToken, { ...cookieOptions, maxAge: 24 * 60 * 60 * 1000 });
+    res.cookie('refresh_token', refreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
+
+    console.log('OIDC 登录成功: ' + ssoUser.username + ' (id=' + ssoUser.id + ' role=' + ssoUser.role + ')');
+    res.redirect('/');
+  } catch (err) {
+    console.error('OIDC回调失败:', err.message);
+    sendOidcError(res, 502, '认证服务异常', '登录回调处理失败，请稍后重试');
+  }
+});
+
+// ====== SSO登录服务端发起入口：生成state/nonce后302到认证中心 ======
+// 登录必须经由此入口，禁止前端直接拼接认证中心URL（否则state无法落cookie、回调校验必然失败）
+router.get('/sso/login', async (req, res) => {
+  // 旧 SSO 链路已随统一认证硬下线移除：登录入口固定走 OIDC 授权码链路（端点名保留为前端兼容别名）
+  res.redirect('/api/auth/oidc/login');
+});
+
+// ====== Back-Channel Logout：认证中心服务端登出通知 ======
+// logout_token 验签（复用 OIDC JWKS 机制）→ events/nonce 断言 → 按 OP 会话 sid 写撤销表
+// （本地 JWT 内嵌同款 sid，middleware/auth.js 命中撤销表即 401）
+router.post('/oidc/backchannel-logout', async (req, res) => {
+  try {
+    const logoutToken = (req.body && req.body.logout_token) || '';
+    if (!logoutToken) return res.status(400).end();
+
+    const [headerB64] = logoutToken.split('.');
+    let kid;
+    try {
+      kid = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')).kid;
+    } catch (e) {
+      return res.status(400).end();
+    }
+    const signingKey = await getOidcSigningKey(kid);
+    const claims = jwt.verify(logoutToken, signingKey, {
+      algorithms: ['RS256'],
+      issuer: OIDC_ISSUER,
+      audience: OIDC_CLIENT_ID
+    });
+    // OIDC Back-Channel Logout 规范：events 必须声明 backchannel-logout 事件、不得含 nonce
+    const events = claims.events || {};
+    if (!events['http://schemas.openid.net/event/backchannel-logout'] || claims.nonce) {
+      console.error('BCL logout_token 断言失败');
+      return res.status(400).end();
+    }
+    const sid = claims.sid || '';
+    if (sid) {
+      try {
+        await pool.query(
+          'INSERT IGNORE INTO oidc_revoked_sids (sid, sub, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 604800 SECOND))',
+          [sid, claims.sub || '']
+        );
+        await pool.query('DELETE FROM oidc_revoked_sids WHERE expires_at < NOW()');
+        invalidateOidcSid(sid); // 清除撤销检查缓存，立即生效
+        console.log('BCL: 已撤销会话 sid=' + sid + ' sub=' + (claims.sub || ''));
+      } catch (dbErr) {
+        console.error('BCL sid 撤销写入失败:', dbErr.message);
+      }
+    }
+    res.status(200).set('Cache-Control', 'no-store').end();
+  } catch (err) {
+    console.error('BCL 处理失败:', err.message);
+    res.status(400).end();
+  }
+});
+
+router.post('/wecom-send', async (req, res) => {
+  try {
+    // 服务间认证：校验 X-SSO-API-Key 头
+    const crypto = require('crypto');
+    const apiKey = req.headers['x-sso-api-key'];
+    if (!apiKey || !SSO_API_KEY) {
+      return res.status(401).json({ success: false, error: '未授权' });
+    }
+    // 使用常量时间比较防止时序攻击
+    const apiKeyBuf = Buffer.from(apiKey);
+    const expectedBuf = Buffer.from(SSO_API_KEY);
+    if (apiKeyBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(apiKeyBuf, expectedBuf)) {
+      return res.status(401).json({ success: false, error: '未授权' });
+    }
+
+    const { userId, content } = req.body;
+    if (!userId || !content) {
+      return res.status(400).json({ success: false, error: '参数不完整' });
+    }
+
+    // 使用邮局系统的企业微信配置发送消息
+    const { getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage } = require('../utils/wecomPush');
+
+    const settings = await getWecomPushSettings(userId);
+    if (!settings.wecom_push_enabled) {
+      return res.json({ success: false, error: '未开启企业微信推送' });
+    }
+    if (!settings.wecom_corp_id || !settings.wecom_agent_id || !settings.has_secret) {
+      return res.json({ success: false, error: '企业微信推送配置不完整' });
+    }
+
+    const corpSecret = await getDecryptedCorpSecret(userId);
+    if (!corpSecret) {
+      return res.json({ success: false, error: '企业微信凭证解密失败' });
+    }
+
+    const result = await sendWecomMessage({
+      corpId: settings.wecom_corp_id,
+      corpSecret: corpSecret,
+      agentId: settings.wecom_agent_id,
+      toUser: settings.wecom_to_user,
+      content: content
+    });
+
+    if (!result.success) {
+      return res.json({ success: false, error: result.error });
+    }
+
+    res.json({ success: true });
+  } catch (err) {
+    console.error('企业微信发送失败:', err.message);
+    res.status(500).json({ success: false, error: '服务器错误' });
+  }
+});
+
+/**
+ * 退出登录（POST，API 兼容）：仅清本地 cookie 返回 JSON。
+ * 浏览器顶层导航请走 GET /logout（联动认证中心销毁 OP 会话）。
+ */
+router.post('/logout', async (req, res) => {
+  res.clearCookie('token', { path: '/' });
+  res.clearCookie('refresh_token', { path: '/' });
+  res.clearCookie('temp_2fa_token', { path: '/' });
+  res.json({ message: '已退出登录' });
+});
+
+/**
+ * 退出登录（GET，浏览器顶层导航）：清本地 cookie 后 302 认证中心 logout-all
+ * （2026-10-18 全端单点登出）：v8 的 /session/end 不销毁 OP 会话、不向其他 RP
+ * 广播，故改走受控 logout-all 端点：销毁 AS 会话 + 对全部已授权 client 广播
+ * BCL + 撤销 grant，再跳回注册的 post_logout 地址。
+ * 必须顶层导航：fetch 跟随重定向不会携带认证中心会话 cookie，无法销毁 OP 会话。
+ */
+router.get('/logout', async (req, res) => {
+  res.clearCookie('token', { path: '/' });
+  res.clearCookie('refresh_token', { path: '/' });
+  res.clearCookie('temp_2fa_token', { path: '/' });
+  if (!OIDC_CLIENT_ID) {
+    return res.redirect('/');
+  }
+  const endSession = OIDC_ISSUER + '/api/auth/oidc/logout-all'
+    + '?client_id=' + encodeURIComponent(OIDC_CLIENT_ID)
+    + '&post_logout_redirect_uri=' + encodeURIComponent('https://post.lishuo.top/');
+  res.redirect(endSession);
+});
+
+/**
+ * 刷新Access Token
+ */
+router.post('/refresh', async (req, res) => {
+  try {
+    const refreshToken = req.cookies.refresh_token;
+    if (!refreshToken) {
+      return res.status(401).json({ error: '无刷新令牌，请重新登录', code: 'NO_REFRESH_TOKEN' });
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
+    } catch (err) {
+      res.clearCookie('token', { path: '/' });
+      res.clearCookie('refresh_token', { path: '/' });
+      return res.status(401).json({ error: '刷新令牌无效，请重新登录', code: 'REFRESH_TOKEN_INVALID' });
+    }
+
+    if (decoded.type !== 'refresh') {
+      return res.status(401).json({ error: '无效的令牌类型', code: 'INVALID_TOKEN_TYPE' });
+    }
+
+    // 单用户模式：拒绝其他用户的刷新令牌
+    if (decoded.id !== SINGLE_USER_ID) {
+      res.clearCookie('token', { path: '/' });
+      res.clearCookie('refresh_token', { path: '/' });
+      return res.status(401).json({ error: '本系统仅限管理员单人使用', code: 'USER_NOT_ALLOWED' });
+    }
+
+    // 向认证服务校验用户状态，替代本地users表查询
+    const status = await validateUserStatus(decoded.id, decoded.username);
+    if (!status.valid) {
+      res.clearCookie('token', { path: '/' });
+      res.clearCookie('refresh_token', { path: '/' });
+      return res.status(401).json({
+        error: status.reason === 'account_disabled' ? '账户已被禁用' :
+               status.reason === 'session_invalid' ? '会话已失效，请重新登录' :
+               status.reason === 'account_locked' ? '账户已被锁定' :
+               '认证服务不可用，请稍后重试',
+        code: status.reason === 'account_disabled' ? 'ACCOUNT_DISABLED' :
+              status.reason === 'session_invalid' ? 'SESSION_INVALID' :
+              'AUTH_SERVICE_UNAVAILABLE'
+      });
+    }
+
+    // 审计 C-1 修复：role/nickname/email 优先取 refresh 载荷（新签发的 refresh 已补齐），
+    // 存量旧 refresh（无这些字段）回退 'admin' —— 单用户模式（SINGLE_USER_ID 校验）
+    // 保证能通过刷新的仅剩管理员本人，回退语义安全；7 天后旧 refresh 自然淘汰
+    const newAccessToken = jwt.sign(
+      { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'admin', type: 'access', sid: decoded.sid },
+      process.env.JWT_SECRET,
+      { expiresIn: '24h', issuer: 'post.lishuo.top' }
+    );
+    const newRefreshToken = jwt.sign(
+      { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'admin', type: 'refresh', sid: decoded.sid },
+      process.env.JWT_SECRET,
+      { expiresIn: '7d', issuer: 'post.lishuo.top' }
+    );
+
+    res.cookie('token', newAccessToken, { ...cookieOptions, maxAge: 24 * 60 * 60 * 1000 });
+    res.cookie('refresh_token', newRefreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
+
+    res.json({ message: '令牌已刷新' });
+  } catch (err) {
+    console.error('刷新令牌失败:', err);
+    res.status(500).json({ error: '刷新令牌失败' });
+  }
+});
+
+/**
+ * 检查登录状态
+ */
+router.get('/check', async (req, res) => {
+  try {
+    // 用户体系已迁移到auth-service，hasAdmin始终为true
+    const hasAdmin = true;
+
+    const token = req.cookies.token;
+    let isLoggedIn = false;
+    let user = null;
+
+    if (token) {
+      try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        if (decoded.type === 'access') {
+          // 向认证服务校验用户状态
+          const status = await validateUserStatus(decoded.id, decoded.username);
+          if (!status.valid) {
+            res.clearCookie('token', { path: '/' });
+            res.clearCookie('refresh_token', { path: '/' });
+            return res.json({ hasAdmin, isLoggedIn: false, user: null });
+          }
+
+          isLoggedIn = true;
+          user = { id: decoded.id, username: decoded.username, nickname: decoded.nickname, email: decoded.email, role: decoded.role };
+        }
+      } catch (e) {
+        // token无效，尝试用refresh token刷新
+        const refreshToken = req.cookies.refresh_token;
+        if (refreshToken) {
+          try {
+            const refreshDecoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
+            if (refreshDecoded.type === 'refresh') {
+              // 先校验认证服务用户状态
+              const status = await validateUserStatus(refreshDecoded.id, refreshDecoded.username);
+              if (!status.valid) {
+                res.clearCookie('token', { path: '/' });
+                res.clearCookie('refresh_token', { path: '/' });
+                return res.json({ hasAdmin, isLoggedIn: false, user: null });
+              }
+
+              // refresh token有效，生成新的access token
+              // 审计 C-2 修复：补齐 role/nickname/email 回退与 sid —— 原实现丢 role
+              // 且未带 sid，刷出的 token 脱离 Back-Channel Logout 撤销链路
+              const newAccessToken = jwt.sign(
+                { id: refreshDecoded.id, username: refreshDecoded.username, nickname: refreshDecoded.nickname || null, email: refreshDecoded.email || null, role: refreshDecoded.role || 'admin', type: 'access', sid: refreshDecoded.sid },
+                process.env.JWT_SECRET,
+                { expiresIn: '24h', issuer: 'post.lishuo.top' }
+              );
+              res.cookie('token', newAccessToken, { ...cookieOptions, maxAge: 24 * 60 * 60 * 1000 });
+              isLoggedIn = true;
+              user = { id: refreshDecoded.id, username: refreshDecoded.username, nickname: refreshDecoded.nickname, email: refreshDecoded.email, role: refreshDecoded.role };
+            }
+          } catch (e2) {
+            // refresh token也无效
+          }
+        }
+      }
+    }
+
+    res.json({ hasAdmin, isLoggedIn, user });
+  } catch (err) {
+    console.error('检查状态失败:', err);
+    res.status(500).json({ error: '检查状态失败' });
+  }
+});
+
+module.exports = router;
