@@ -4,7 +4,7 @@
 
 一句话介绍：一个自建的个人邮件系统，除常规收发/收件箱/通讯录/模板功能外，内置一个会「查、搜、读、析、写、发、转、提醒」的 AI 助手——用户在网页里说一句话，模型通过 OpenAI Function Calling 真实调用 21 个工具，并把每一步执行过程展示出来。
 
-- 姓名 / 学号：`（提交前补充）`
+- 姓名 / 学号：李朔 / F25011328
 - 演示地址：<https://post.lishuo.top>（登录后进入「AI 助手」）
 - 代码仓库：<https://atomgit.com/li_shuo/postoffice>
 - 汇报幻灯片：[`docs/postoffice/postoffice.html`](docs/postoffice/postoffice.html)（12 页，双击用浏览器打开，→ 翻页，F 全屏）
