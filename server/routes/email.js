@@ -19,6 +19,9 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
+// 阻止可执行/脚本类型附件落盘（防御性措施；如需调整黑名单请修改此正则）
+var BLOCKED_EXT = /\.(exe|msi|bat|cmd|com|scr|vbs|vbe|js|jse|wsf|wsh|ps1|psm1|sh|hta|cpl|jar|lnk)$/i;
+
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
     cb(null, uploadsDir);
@@ -35,6 +38,12 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage: storage,
+  fileFilter: function (req, file, cb) {
+    if (BLOCKED_EXT.test(path.extname(file.originalname))) {
+      return cb(new Error('不允许上传可执行/脚本类型的附件'));
+    }
+    cb(null, true);
+  },
   limits: {
     fileSize: 50 * 1024 * 1024
   }

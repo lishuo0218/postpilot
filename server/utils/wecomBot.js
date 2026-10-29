@@ -7,6 +7,12 @@ const { syncReadStatusToServer, deleteEmailsFromServer } = require('./inboxSync'
 const { forwardInboxEmail } = require('./autoForward');
 const { runAgentLoop, initReminderTable, startReminderChecker } = require('./agentEngine');
 
+// 消息签名密钥：启动时强校验，禁止弱默认回退（env 缺失时拒绝启动而非静默降级）
+const SIGN_SECRET = process.env.JWT_SECRET;
+if (!SIGN_SECRET) {
+  throw new Error('环境变量 JWT_SECRET 未配置，无法生成消息签名，拒绝启动');
+}
+
 // ====== 状态管理 ======
 
 // 多轮对话会话（发信流程等）
@@ -500,7 +506,7 @@ async function executeConfirmedAction(userId, wechatUserId, pendingConfirm) {
  */
 function generateFullMessageSign(msgId, userId, expire) {
   const payload = msgId + '|' + userId + '|' + expire;
-  const secret = process.env.JWT_SECRET || 'default-secret';
+  const secret = SIGN_SECRET;
   const hmac = crypto.createHmac('sha256', secret);
   hmac.update(payload);
   return expire + '.' + hmac.digest('hex');
@@ -571,7 +577,7 @@ function getFullMessage(msgId, userId, sign) {
   }
 
   const payload = msgId + '|' + userId + '|' + expire;
-  const secret = process.env.JWT_SECRET || 'default-secret';
+  const secret = SIGN_SECRET;
   const hmac = crypto.createHmac('sha256', secret);
   hmac.update(payload);
   const expectedSig = hmac.digest('hex');

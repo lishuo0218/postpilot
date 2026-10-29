@@ -102,7 +102,12 @@ function unifiedAuth(options = {}) {
     // ====== 方式1: mTLS 客户端证书认证 ======
     if (allowService) {
       const clientCert = safeGetPeerCertificate(req);
-      if (clientCert && clientCert.subject && clientCert.subject.CN) {
+      // 安全要求：必须通过 CA 链校验（socket.authorized）才允许 mTLS 认证。
+      // app.js 中 rejectUnauthorized:false 仅为放行无证书的健康检查，
+      // 若不在此处补验 authorized，任意自签证书只要 CN 匹配映射表即可伪造身份。
+      // 纯 HTTP 连接（net.Socket）无 authorized 字段，自然跳过 mTLS 分支。
+      if (clientCert && clientCert.subject && clientCert.subject.CN &&
+          req.socket && req.socket.authorized === true) {
         const certCn = clientCert.subject.CN;
         
         try {

@@ -5,6 +5,12 @@ const { authMiddleware } = require('../middleware/auth');
 
 const router = express.Router();
 
+// 消息签名密钥：启动时强校验，禁止弱默认回退（env 缺失时拒绝启动而非静默降级）
+const SIGN_SECRET = process.env.JWT_SECRET;
+if (!SIGN_SECRET) {
+  throw new Error('环境变量 JWT_SECRET 未配置，无法生成邮件视图签名，拒绝启动');
+}
+
 // 签名有效期：7 天
 const SIGN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -19,7 +25,7 @@ const SIGN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 function generateEmailViewSign(emailId, userId) {
   const expire = Date.now() + SIGN_MAX_AGE_MS;
   const payload = emailId + '|' + userId + '|' + expire;
-  const secret = process.env.JWT_SECRET || 'default-secret';
+  const secret = SIGN_SECRET;
   const hmac = crypto.createHmac('sha256', secret);
   hmac.update(payload);
   const sign = expire + '.' + hmac.digest('hex');
@@ -68,7 +74,7 @@ function verifySignWithUser(emailId, userId, sign) {
   if (Date.now() > expire) return false;
 
   const payload = emailId + '|' + userId + '|' + expire;
-  const secret = process.env.JWT_SECRET || 'default-secret';
+  const secret = SIGN_SECRET;
   const hmac = crypto.createHmac('sha256', secret);
   hmac.update(payload);
   const expectedSig = hmac.digest('hex');

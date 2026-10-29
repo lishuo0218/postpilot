@@ -271,11 +271,22 @@ async function start() {
     process.on('SIGTERM', function () { gracefulShutdown('SIGTERM'); });
     process.on('SIGINT', function () { gracefulShutdown('SIGINT'); });
 
+    // ====== 启动前关键配置强校验：缺密钥时直接拒绝启动（fail-fast）======
+    if (!process.env.JWT_SECRET) {
+      throw new Error('环境变量 JWT_SECRET 未配置，拒绝启动');
+    }
+
     // ====== 进程级异常告警（经网关 /internal/alert 企微通道；进程由 PM2 自动拉起）======
-    const { alert } = require('/www/wwwroot/gateway.lishuo.top/utils/alertClient');
+    // 告警为可选能力：路径可用环境变量覆盖，模块缺失不阻塞主服务
+    let alert = null;
+    try {
+      alert = require(process.env.ALERT_CLIENT_PATH || '/www/wwwroot/gateway.lishuo.top/utils/alertClient').alert;
+    } catch (e) {
+      console.warn('告警客户端不可用（跳过进程级异常告警）:', e.message);
+    }
     process.on('unhandledRejection', function (reason) {
       console.error('未处理的 Promise 拒绝:', reason);
-      alert({
+      if (alert) alert({
         key: 'unhandled-rejection:post-office',
         title: 'post-office 未处理的 Promise 拒绝',
         content: String(reason && reason.stack || reason).slice(0, 1200)
@@ -283,13 +294,15 @@ async function start() {
     });
     process.on('uncaughtException', async function (err) {
       console.error('未捕获的异常:', err);
-      try {
-        await alert({
-          key: 'uncaught-exception:post-office',
-          title: 'post-office 未捕获异常，进程将重启',
-          content: String(err && err.stack || err).slice(0, 1200)
-        });
-      } catch (e) { /* 告警失败不阻塞退出 */ }
+      if (alert) {
+        try {
+          await alert({
+            key: 'uncaught-exception:post-office',
+            title: 'post-office 未捕获异常，进程将重启',
+            content: String(err && err.stack || err).slice(0, 1200)
+          });
+        } catch (e) { /* 告警失败不阻塞退出 */ }
+      }
       process.exit(1);
     });
 

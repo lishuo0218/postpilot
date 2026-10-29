@@ -3,6 +3,12 @@ const crypto = require('crypto');
 const { pool } = require('../config/database');
 const { encrypt, decrypt } = require('./encryption');
 
+// 消息签名密钥：启动时强校验，禁止弱默认回退（env 缺失时拒绝启动而非静默降级）
+const SIGN_SECRET = process.env.JWT_SECRET;
+if (!SIGN_SECRET) {
+  throw new Error('环境变量 JWT_SECRET 未配置，无法生成邮件视图签名，拒绝启动');
+}
+
 // 重试间隔（分钟）：5分钟、15分钟、30分钟
 const RETRY_INTERVALS_MINUTES = [5, 15, 30];
 const MAX_RETRIES = RETRY_INTERVALS_MINUTES.length;
@@ -216,7 +222,7 @@ function generateEmailViewUrl(emailId, userId) {
 function generateEmailViewSign(emailId, userId) {
   const expire = Date.now() + 7 * 24 * 60 * 60 * 1000; // 7 天
   const payload = emailId + '|' + userId + '|' + expire;
-  const secret = process.env.JWT_SECRET || 'default-secret';
+  const secret = SIGN_SECRET;
   const hmac = crypto.createHmac('sha256', secret);
   hmac.update(payload);
   return expire + '.' + hmac.digest('hex');
