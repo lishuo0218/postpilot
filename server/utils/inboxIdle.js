@@ -1,4 +1,4 @@
-const { ImapFlow } = require('imapflow');
+const { createImapClient, gracefulLogout } = require('./imapClient');
 const { pool } = require('../config/database');
 const { decrypt } = require('./encryption');
 const { handleNewEmailsForward } = require('./autoForward');
@@ -23,23 +23,6 @@ const RECONNECT_MAX_MS = 5 * 60 * 1000; // 最大 5 分钟
 // 部分邮件服务端会在 5 分钟左右超时断开 IDLE，
 // 客户端每 4 分钟主动 noop() 打断再重新进入，保持连接活跃
 const IDLE_REFRESH_MS = 4 * 60 * 1000;
-
-// logout 兜底超时：超时后强制关闭 socket，
-// 防止死连接上的 logout 挂起导致重连流程卡死或连接残留
-const LOGOUT_TIMEOUT_MS = 3000;
-
-/**
- * 优雅断开一个 ImapFlow 客户端：
- * logout 最多等待 LOGOUT_TIMEOUT_MS，超时或失败后强制 close() 销毁 socket
- */
-function gracefulLogout(client) {
-  return Promise.race([
-    client.logout().catch(function () {}),
-    new Promise(function (resolve) { setTimeout(resolve, LOGOUT_TIMEOUT_MS); })
-  ]).then(function () {
-    try { client.close(); } catch (e) {}
-  }).catch(function () {});
-}
 
 /**
  * 启动 IDLE 调度器
@@ -184,7 +167,7 @@ async function runIdleLoop(entry) {
     let client = null;
     try {
       const password = decrypt(config.password_encrypted, config.encryption_iv);
-      client = new ImapFlow({
+      client = createImapClient({
         host: config.imap_host,
         port: config.imap_port || 993,
         secure: config.imap_secure === 1,
@@ -194,7 +177,7 @@ async function runIdleLoop(entry) {
         },
         logger: false,
         disableAutoIdle: true
-      });
+      }, tag);
 
       await client.connect();
 

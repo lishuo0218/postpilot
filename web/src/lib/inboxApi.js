@@ -81,6 +81,55 @@ export async function deleteInboxEmails(ids) {
   });
 }
 
+/* ---------- 附件 ---------- */
+
+/**
+ * 下载邮件附件（内容从 IMAP 服务器实时拉取）
+ * Cookie 认证，浏览器端 fetch 后触发保存
+ * @param {number} emailId 邮件 ID
+ * @param {number} index 附件索引
+ * @param {string} [filename] 期望的文件名
+ */
+export async function downloadInboxAttachment(emailId, index, filename) {
+  let res;
+  try {
+    res = await fetch(`/api/inbox/emails/${emailId}/attachments/${index}`, {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+  } catch (err) {
+    throw new Error('网络请求失败，请检查连接');
+  }
+
+  if (!res.ok) {
+    let message = '附件下载失败';
+    try {
+      const data = await res.json();
+      if (data && data.error) message = data.error;
+    } catch (err) { /* 非 JSON 响应，使用默认提示 */ }
+    if (res.status === 401) message = '登录已过期，请重新登录';
+    throw new Error(message);
+  }
+
+  const blob = await res.blob();
+
+  // 从 Content-Disposition 或参数中确定文件名
+  let name = filename || 'attachment';
+  const disposition = res.headers.get('content-disposition') || '';
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match) {
+    try { name = decodeURIComponent(utf8Match[1]); } catch (err) { /* 保持默认 */ }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 /* ---------- 同步 ---------- */
 
 /**

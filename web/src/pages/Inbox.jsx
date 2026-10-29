@@ -29,6 +29,7 @@ import { useToast } from '../components/Toast';
 import {
   fetchInboxEmails,
   fetchInboxEmail,
+  downloadInboxAttachment,
   markEmailRead,
   batchMarkRead,
   deleteInboxEmails,
@@ -736,6 +737,22 @@ function MailItem({ email, selected, onSelect, onOpen }) {
 /* ---------- 邮件详情 ---------- */
 
 function EmailDetail({ email }) {
+  const toast = useToast();
+  const [downloadingIndex, setDownloadingIndex] = useState(-1);
+
+  /** 下载附件（内容从 IMAP 服务器实时拉取） */
+  const handleDownloadAttachment = useCallback(async (index, name) => {
+    try {
+      setDownloadingIndex(index);
+      await downloadInboxAttachment(email.id, index, name);
+      toast.success('附件已开始下载');
+    } catch (err) {
+      toast.error(err.message || '附件下载失败');
+    } finally {
+      setDownloadingIndex(-1);
+    }
+  }, [email.id, toast]);
+
   return (
     <div className={styles.detail}>
       <h2 className={styles.detailSubject}>{email.subject || '(无主题)'}</h2>
@@ -783,17 +800,33 @@ function EmailDetail({ email }) {
             <Icon name="attach" size={13} /> 附件 ({email.attachments.length})
           </div>
           <div className={styles.attachmentList}>
-            {email.attachments.map((att, i) => (
-              <div key={i} className={styles.attachmentItem}>
-                <Icon name="file" size={14} />
-                <span className={styles.attachmentName}>{att.filename || att.name}</span>
-                {att.size && (
-                  <span className={styles.attachmentSize}>
-                    {formatFileSize(att.size)}
-                  </span>
-                )}
-              </div>
-            ))}
+            {email.attachments.map((att, i) => {
+              const name = att.filename || att.name || 'attachment';
+              return (
+                <div
+                  key={i}
+                  className={`${styles.attachmentItem} ${downloadingIndex === i ? styles.attachmentDownloading : ''}`}
+                  onClick={() => handleDownloadAttachment(i, name)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleDownloadAttachment(i, name);
+                    }
+                  }}
+                  title={`下载 ${name}`}
+                >
+                  <Icon name="download" size={14} />
+                  <span className={styles.attachmentName}>{name}</span>
+                  {att.size && (
+                    <span className={styles.attachmentSize}>
+                      {formatFileSize(att.size)}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

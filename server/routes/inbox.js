@@ -1,5 +1,10 @@
 const express = require('express');
+const { ImapFlow } = require('imapflow');
+const { createImapClient, gracefulLogout } = require('../utils/imapClient');
+const { simpleParser } = require('mailparser');
 const { pool } = require('../config/database');
+const { decrypt } = require('../utils/encryption');
+const { assertPublicImapHost } = require('../utils/netGuard');
 const { authMiddleware } = require('../middleware/auth');
 const { syncUserInbox, syncReadStatusToServer, batchSyncReadStatusToServer, deleteEmailsFromServer } = require('../utils/inboxSync');
 const { startIdleForUser, stopIdleForUser } = require('../utils/inboxIdle');
@@ -106,6 +111,114 @@ router.get('/emails/:id', async (req, res) => {
   }
 });
 
+// 下载附件（本地仅存元信息，内容按需从 IMAP 服务器实时拉取）
+router.get('/emails/:id/attachments/:index', async (req, res) => {
+  try {
+    const emailId = parseInt(req.params.id);
+    const attIndex = parseInt(req.params.index);
+
+    if (!Number.isInteger(emailId) || emailId <= 0 || !Number.isInteger(attIndex) || attIndex < 0) {
+      return res.status(400).json({ error: '参数格式不正确' });
+    }
+
+    // 取邮件及其所属 IMAP 账号配置
+    const [emails] = await pool.query(
+      'SELECT e.uid, e.message_id, e.attachments, s.imap_host, s.imap_port, s.imap_secure, s.username, s.password_encrypted, s.encryption_iv ' +
+      'FROM inbox_emails e LEFT JOIN smtp_configs s ON e.smtp_config_id = s.id WHERE e.id = ? AND e.user_id = ?',
+      [emailId, req.user.id]
+    );
+    if (emails.length === 0) {
+      return res.status(404).json({ error: '邮件不存在' });
+    }
+    const email = emails[0];
+
+    // 附件元信息（用于校验索引及回填文件名）；JSON 列 mysql2 可能已解析为数组
+    let attachmentsMeta = email.attachments;
+    if (typeof attachmentsMeta === 'string') {
+      try { attachmentsMeta = JSON.parse(attachmentsMeta); } catch (err) { attachmentsMeta = null; }
+    }
+    if (!Array.isArray(attachmentsMeta) || attIndex >= attachmentsMeta.length) {
+      return res.status(404).json({ error: '附件不存在' });
+    }
+    const meta = attachmentsMeta[attIndex] || {};
+
+    if (!email.uid || !email.imap_host) {
+      return res.status(400).json({ error: '该邮件无法获取附件（缺少 IMAP 信息）' });
+    }
+
+    // SSRF 防护
+    await assertPublicImapHost(email.imap_host);
+
+    const password = decrypt(email.password_encrypted, email.encryption_iv);
+    const client = createImapClient({
+      host: email.imap_host,
+      port: email.imap_port || 993,
+      secure: email.imap_secure === 1,
+      auth: { user: email.username, pass: password },
+      logger: false
+    }, '[附件 ' + email.username + ']');
+
+    await client.connect();
+
+    let attachment = null;
+    try {
+      const lock = await client.getMailboxLock('INBOX');
+      try {
+        // 拉取原始邮件全文并解析，定位对应附件（解析顺序与同步入库时一致）
+        // 注意：uid 标志需放在 options（第三个参数），否则会按序号取信
+        const msg = await client.fetchOne(String(email.uid), { source: true }, { uid: true });
+        if (!msg || !msg.source) {
+          throw new Error('IMAP 服务器上未找到该邮件，可能已被删除');
+        }
+        const parsed = await simpleParser(msg.source);
+
+        // 防止 UID 漂移（UIDVALIDITY 变更后旧 uid 可能指向别的邮件）：
+        // 双方都有 message-id 时必须一致，否则拒绝下载
+        if (parsed.messageId && email.message_id && parsed.messageId !== email.message_id) {
+          throw new Error('MSGID_MISMATCH');
+        }
+
+        const list = parsed.attachments || [];
+        attachment = list[attIndex] || null;
+
+        // 索引对不上时按文件名兜底匹配
+        if (!attachment && meta.filename) {
+          attachment = list.find(function (a) { return a.filename === meta.filename; }) || null;
+        }
+      } finally {
+        lock.release();
+      }
+    } finally {
+      await gracefulLogout(client);
+    }
+
+    if (!attachment || !attachment.content) {
+      return res.status(404).json({ error: '附件不存在或已被服务器删除' });
+    }
+
+    const filename = attachment.filename || meta.filename || 'attachment';
+    const encoded = encodeURIComponent(filename).replace(/['()*]/g, function (c) {
+      return '%' + c.charCodeAt(0).toString(16).toUpperCase();
+    });
+
+    res.setHeader('Content-Type', attachment.contentType || 'application/octet-stream');
+    res.setHeader('Content-Length', attachment.content.length);
+    res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encoded);
+    res.send(attachment.content);
+  } catch (err) {
+    console.error('下载附件失败:', err);
+    if (!res.headersSent) {
+      // 不透传内部错误细节（避免暴露 IMAP 服务器信息）
+      const friendly = err.message === 'MSGID_MISMATCH'
+        ? '邮件在服务器上已发生变化，请重新同步后再试'
+        : err.message === 'IMAP 服务器上未找到该邮件，可能已被删除'
+          ? err.message
+          : '附件下载失败，请稍后重试或重新同步';
+      res.status(err.message === 'MSGID_MISMATCH' ? 409 : 500).json({ error: friendly });
+    }
+  }
+});
+
 // 标记已读/未读（同步到 IMAP 服务器）
 router.post('/emails/:id/read', async (req, res) => {
   try {
@@ -192,7 +305,13 @@ router.post('/emails/delete', async (req, res) => {
 
     const result = await deleteEmailsFromServer(req.user.id, ids);
 
-    res.json({ message: '邮件已删除', deletedCount: result.deletedCount });
+    res.json({
+      message: result.errors && result.errors.length > 0
+        ? '部分邮件删除失败，其余已删除'
+        : '邮件已删除',
+      deletedCount: result.deletedCount,
+      warnings: result.errors || []
+    });
   } catch (err) {
     console.error('删除邮件失败:', err);
     res.status(500).json({ error: '删除邮件失败: ' + err.message });

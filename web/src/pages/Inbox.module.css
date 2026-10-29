@@ -420,6 +420,20 @@
   background: var(--primary-subtle);
 }
 
+/* 下载中状态：半透明 + 图标旋转 */
+.attachmentDownloading {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.attachmentDownloading svg {
+  animation: attachmentSpin 0.8s linear infinite;
+}
+
+@keyframes attachmentSpin {
+  to { transform: rotate(360deg); }
+}
+
 .attachmentItem svg {
   color: var(--text-tertiary);
   flex-shrink: 0;

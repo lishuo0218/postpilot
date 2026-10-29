@@ -1,10 +1,17 @@
 const { ImapFlow } = require('imapflow');
+const { createImapClient, gracefulLogout } = require('./imapClient');
 const { simpleParser } = require('mailparser');
 const { pool } = require('../config/database');
 const { decrypt } = require('./encryption');
+const { assertPublicImapHost } = require('./netGuard');
 
 // 拉取已发送邮件的时间范围（天）
 const SENT_SYNC_RANGE_DAYS = 30;
+
+// 单封已发送邮件全文拉取上限：超过则只存元信息，防止大附件全量读入内存导致 OOM
+const MAX_SENT_EMAIL_BYTES = 20 * 1024 * 1024;
+// 超大邮件入库时的正文占位文案
+const SENT_OVERSIZE_PLACEHOLDER = '[该邮件超过同步大小限制，仅同步了收件人、主题等元信息]';
 
 // 每个用户的同步定时器：userId -> timerId
 const sentSyncTimers = new Map();
@@ -212,9 +219,12 @@ async function findSentFolder(client) {
  * @param {number} rangeDays - 拉取时间范围（天），0 表示拉取全部历史邮件
  */
 async function syncOneAccountSent(userId, config, rangeDays) {
+  // SSRF 防护：拒绝连接内网/保留地址（异常由调用方按账号记录）
+  await assertPublicImapHost(config.imap_host);
+
   const password = decrypt(config.password_encrypted, config.encryption_iv);
 
-  const client = new ImapFlow({
+  const client = createImapClient({
     host: config.imap_host,
     port: config.imap_port || 993,
     secure: config.imap_secure === 1,
@@ -223,7 +233,7 @@ async function syncOneAccountSent(userId, config, rangeDays) {
       pass: password
     },
     logger: false
-  });
+  }, '[SENT-SYNC ' + config.username + ']');
 
   await client.connect();
 
@@ -284,19 +294,59 @@ async function syncOneAccountSent(userId, config, rangeDays) {
 
       for (let i = 0; i < newUids.length; i += batchSize) {
         const batch = newUids.slice(i, i + batchSize);
-        const range = batch[0] + ':' + batch[batch.length - 1];
+        // 逗号分隔 UID 集合，避免 range 写法把 UID 空洞里的已入库邮件也拉一遍
 
-        const messages = client.fetch(range, { uid: true, envelope: true, source: true, internalDate: true, flags: true }, { uid: true });
+        // 第一阶段：只拉元信息（含 size），识别超大邮件，避免全文进内存
+        const oversizedMsgs = [];
+        const normalUids = [];
+        const metas = client.fetch(batch.join(','), { uid: true, envelope: true, internalDate: true, flags: true, size: true }, { uid: true });
+        for await (const meta of metas) {
+          if (Number(meta.size || 0) > MAX_SENT_EMAIL_BYTES) {
+            oversizedMsgs.push(meta);
+          } else {
+            normalUids.push(meta.uid);
+          }
+        }
 
-        for await (const msg of messages) {
+        // 第二阶段：未超限的邮件拉取全文并解析入库
+        if (normalUids.length > 0) {
+          const messages = client.fetch(normalUids.join(','), { uid: true, envelope: true, source: true, internalDate: true, flags: true }, { uid: true });
+
+          for await (const msg of messages) {
+            try {
+              const parsed = await simpleParser(msg.source);
+              const stored = await storeSentEmail(userId, config.id, msg, parsed, sentFolder);
+              if (stored) {
+                newCount++;
+              }
+            } catch (parseErr) {
+              console.error('解析已发送邮件失败 (uid=' + msg.uid + '):', parseErr.message);
+            }
+          }
+        }
+
+        // 超限邮件：仅存元信息占位，推进本地 UID 游标，避免每次同步都重复搜索同一批邮件
+        for (const meta of oversizedMsgs) {
           try {
-            const parsed = await simpleParser(msg.source);
-            const stored = await storeSentEmail(userId, config.id, msg, parsed, sentFolder);
+            const env = meta.envelope || {};
+            const stubParsed = {
+              from: env.from || null,
+              to: env.to || null,
+              cc: env.cc || null,
+              bcc: env.bcc || null,
+              subject: env.subject || null,
+              messageId: env.messageId || null,
+              text: SENT_OVERSIZE_PLACEHOLDER,
+              html: null,
+              attachments: []
+            };
+            const stored = await storeSentEmail(userId, config.id, meta, stubParsed, sentFolder);
             if (stored) {
               newCount++;
             }
-          } catch (parseErr) {
-            console.error('解析已发送邮件失败 (uid=' + msg.uid + '):', parseErr.message);
+            console.warn('[SENT-SYNC ' + config.username + '] 邮件超过大小限制，仅存元信息 (uid=' + meta.uid + ', size=' + meta.size + ' 字节)');
+          } catch (stubErr) {
+            console.error('[SENT-SYNC ' + config.username + '] 存储超大邮件元信息失败 (uid=' + meta.uid + '):', stubErr.message);
           }
         }
       }
@@ -306,7 +356,8 @@ async function syncOneAccountSent(userId, config, rangeDays) {
       lock.release();
     }
   } finally {
-    await client.logout();
+    // logout 带超时兜底，防止死连接上的 logout 挂起阻塞同步流程
+    await gracefulLogout(client);
   }
 }
 
@@ -449,23 +500,34 @@ async function deleteSentEmailsFromServer(userId, records) {
       continue;
     }
 
+    // SSRF 防护：拒绝连接内网/保留地址（失败按账号错误记录，不阻断其他账号）
+    try {
+      await assertPublicImapHost(config.imap_host);
+    } catch (guardErr) {
+      groupRecords.forEach(function (r) {
+        result.failedIds.push(r.id);
+        result.errors.push({ id: r.id, error: guardErr.message });
+      });
+      continue;
+    }
+
     let client = null;
     try {
       const password = decrypt(config.password_encrypted, config.encryption_iv);
-      client = new ImapFlow({
+      client = createImapClient({
         host: config.imap_host,
         port: config.imap_port || 993,
         secure: config.imap_secure === 1,
         auth: { user: config.username, pass: password },
         logger: false
-      });
+      }, '[SENT-SYNC ' + config.username + ']');
       await client.connect();
     } catch (err) {
       groupRecords.forEach(function (r) {
         result.failedIds.push(r.id);
         result.errors.push({ id: r.id, error: '连接邮件服务器失败' });
       });
-      if (client) { try { await client.logout(); } catch (e) {} }
+      if (client) { await gracefulLogout(client); }
       continue;
     }
 
@@ -499,7 +561,7 @@ async function deleteSentEmailsFromServer(userId, records) {
       }
     }
 
-    try { await client.logout(); } catch (e) {}
+    await gracefulLogout(client);
   }
 
   return result;

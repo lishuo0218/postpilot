@@ -1,4 +1,5 @@
 const { ImapFlow } = require('imapflow');
+const { createImapClient, gracefulLogout } = require('./imapClient');
 const { simpleParser } = require('mailparser');
 const { pool } = require('../config/database');
 const { decrypt } = require('./encryption');
@@ -159,7 +160,7 @@ async function syncOneAccount(userId, config, rangeDays) {
 
   const password = decrypt(config.password_encrypted, config.encryption_iv);
 
-  const client = new ImapFlow({
+  const client = createImapClient({
     host: config.imap_host,
     port: config.imap_port || 993,
     secure: config.imap_secure === 1,
@@ -168,7 +169,7 @@ async function syncOneAccount(userId, config, rangeDays) {
       pass: password
     },
     logger: false
-  });
+  }, '[SYNC ' + config.username + ']');
 
   await client.connect();
 
@@ -233,8 +234,8 @@ async function syncOneAccount(userId, config, rangeDays) {
       lock.release();
     }
   } finally {
-    // 连接可能已断开，logout 失败时静默处理，避免掩盖原始异常
-    try { await client.logout(); } catch (e) {}
+    // 连接可能已断开，logout 带超时兑底，避免挂起阻塞同步流程
+    await gracefulLogout(client);
   }
 }
 
@@ -459,7 +460,7 @@ async function syncReadStatusToServer(userId, emailId, isRead) {
 
   const password = decrypt(email.password_encrypted, email.encryption_iv);
 
-  const client = new ImapFlow({
+  const client = createImapClient({
     host: email.imap_host,
     port: email.imap_port || 993,
     secure: email.imap_secure === 1,
@@ -468,7 +469,7 @@ async function syncReadStatusToServer(userId, emailId, isRead) {
       pass: password
     },
     logger: false
-  });
+  }, '[SYNC ' + email.username + ']');
 
   await client.connect();
 
@@ -484,7 +485,7 @@ async function syncReadStatusToServer(userId, emailId, isRead) {
       lock.release();
     }
   } finally {
-    try { await client.logout(); } catch (e) {}
+    await gracefulLogout(client);
   }
 
   // 更新本地状态
@@ -544,7 +545,7 @@ async function batchSyncReadStatusToServer(userId, emailIds, isRead) {
 
     const password = decrypt(config.password_encrypted, config.encryption_iv);
 
-    const client = new ImapFlow({
+    const client = createImapClient({
       host: config.imap_host,
       port: config.imap_port || 993,
       secure: config.imap_secure === 1,
@@ -553,7 +554,7 @@ async function batchSyncReadStatusToServer(userId, emailIds, isRead) {
         pass: password
       },
       logger: false
-    });
+    }, '[SYNC ' + config.username + ']');
 
     try {
       await client.connect();
@@ -572,7 +573,7 @@ async function batchSyncReadStatusToServer(userId, emailIds, isRead) {
       console.error('批量同步已读状态失败 (账号=' + config.username + '):', err.message);
       errors.push(config.username + ': ' + err.message);
     } finally {
-      try { await client.logout(); } catch (e) {}
+      await gracefulLogout(client);
     }
   }
 
@@ -614,41 +615,42 @@ async function deleteEmailsFromServer(userId, emailIds) {
   });
 
   const deletedIds = [];
+  const errors = [];
 
   for (const configId in byAccount) {
     const group = byAccount[configId];
     const config = group.config;
 
-    if (!config.imap_host) {
-      // 未配置 IMAP，只删本地
+    // 未配置 IMAP 或记录无 UID：只删本地
+    if (!config.imap_host || group.uids.length === 0) {
       deletedIds.push.apply(deletedIds, group.ids);
       continue;
     }
 
-    if (group.uids.length === 0) {
-      deletedIds.push.apply(deletedIds, group.ids);
-      continue;
-    }
-
-    // SSRF 防护：拒绝连接内网/保留地址
-    await assertPublicImapHost(config.imap_host);
-
-    const password = decrypt(config.password_encrypted, config.encryption_iv);
-
-    const client = new ImapFlow({
-      host: config.imap_host,
-      port: config.imap_port || 993,
-      secure: config.imap_secure === 1,
-      auth: {
-        user: config.username,
-        pass: password
-      },
-      logger: false
-    });
-
-    await client.connect();
-
+    // SSRF 防护：拒绝连接内网/保留地址（失败按账号记录，不阻断其他账号）
     try {
+      await assertPublicImapHost(config.imap_host);
+    } catch (guardErr) {
+      errors.push(config.username + ': ' + guardErr.message);
+      continue;
+    }
+
+    let client = null;
+    try {
+      const password = decrypt(config.password_encrypted, config.encryption_iv);
+      client = createImapClient({
+        host: config.imap_host,
+        port: config.imap_port || 993,
+        secure: config.imap_secure === 1,
+        auth: {
+          user: config.username,
+          pass: password
+        },
+        logger: false
+      }, '[SYNC ' + config.username + ']');
+
+      await client.connect();
+
       const lock = await client.getMailboxLock('INBOX');
       try {
         // messageDelete 内部会自动完成"标记 \Deleted + EXPUNGE"两步，永久删除指定邮件
@@ -656,14 +658,20 @@ async function deleteEmailsFromServer(userId, emailIds) {
       } finally {
         lock.release();
       }
-    } finally {
-      try { await client.logout(); } catch (e) {}
-    }
 
-    deletedIds.push.apply(deletedIds, group.ids);
+      // 服务器删除成功后才允许删除本地记录；失败账号的本地记录保留以便重试
+      deletedIds.push.apply(deletedIds, group.ids);
+    } catch (err) {
+      // 单账号失败不阻断其他账号，与 batchSyncReadStatusToServer 行为保持一致
+      console.error('从服务器删除邮件失败 (账号=' + config.username + '):', err.message);
+      errors.push(config.username + ': ' + err.message);
+    } finally {
+      // logout 带超时兑底，防止死连接上的 logout 挂起阻塞请求
+      if (client) await gracefulLogout(client);
+    }
   }
 
-  // 删除本地记录
+  // 删除本地记录（仅限服务器删除成功的账号）
   if (deletedIds.length > 0) {
     const delPlaceholders = deletedIds.map(function () { return '?'; }).join(',');
     await pool.query(
@@ -672,7 +680,7 @@ async function deleteEmailsFromServer(userId, emailIds) {
     );
   }
 
-  return { deletedCount: deletedIds.length };
+  return { deletedCount: deletedIds.length, errors: errors };
 }
 
 module.exports = {

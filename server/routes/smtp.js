@@ -245,9 +245,9 @@ router.post('/test-imap/:id', async (req, res) => {
     }
 
     const password = decrypt(config.password_encrypted, config.encryption_iv);
-    const { ImapFlow } = require('imapflow');
+    const { createImapClient, gracefulLogout } = require('../utils/imapClient');
 
-    const client = new ImapFlow({
+    const client = createImapClient({
       host: config.imap_host,
       port: config.imap_port || 993,
       secure: config.imap_secure === 1,
@@ -256,12 +256,12 @@ router.post('/test-imap/:id', async (req, res) => {
         pass: password
       },
       logger: false
-    });
+    }, '[IMAP测试 ' + config.username + ']');
 
     await client.connect();
     await client.mailboxOpen('INBOX');
     await client.mailboxClose();
-    await client.logout();
+    await gracefulLogout(client);
 
     res.json({ message: 'IMAP连接测试成功' });
   } catch (err) {
