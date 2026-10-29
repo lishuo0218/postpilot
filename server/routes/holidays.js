@@ -4,10 +4,10 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { Solar, Lunar } = require('lunar-javascript');
 const { pool } = require('../config/database');
-const { decrypt } = require('../utils/encryption');
+
+const { createSmtpTransport, buildFromAddress } = require('../utils/smtpTransport');
 const { authMiddleware } = require('../middleware/auth');
 const { getRecipientName } = require('../utils/recipientHelper');
-const nodemailer = require('nodemailer');
 
 const router = express.Router();
 
@@ -531,7 +531,6 @@ async function sendHolidayGreeting(userId, holidayKey, def) {
   }
 
   var smtpConfig = smtpConfigs[0];
-  var password = decrypt(smtpConfig.password_encrypted, smtpConfig.encryption_iv);
 
   // 获取排除的联系人ID和分组ID
   var excludedContactIds = [];
@@ -597,18 +596,16 @@ async function sendHolidayGreeting(userId, holidayKey, def) {
   var greeting = def.greeting || '快乐';
   var subject = '【节日祝福】' + def.name + greeting;
 
-  // 创建SMTP传输
-  var transporter = nodemailer.createTransport({
-    host: smtpConfig.host,
-    port: smtpConfig.port,
-    secure: smtpConfig.secure === 1,
-    auth: {
-      user: smtpConfig.username,
-      pass: password
-    }
-  });
+  // 创建SMTP传输（工厂内含 SSRF 校验与超时；host 指向内网时直接返回失败）
+  var transporter;
+  try {
+    transporter = await createSmtpTransport(smtpConfig);
+  } catch (transportErr) {
+    console.error('节日祝福 SMTP 连接不可用:', transportErr.message);
+    return { message: 'SMTP连接不可用: ' + transportErr.message, sent: false };
+  }
 
-  var fromEmail = smtpConfig.sender_name ? '"' + smtpConfig.sender_name + '" <' + smtpConfig.username + '>' : smtpConfig.username;
+  var fromEmail = buildFromAddress(smtpConfig);
   var batchId = crypto.randomUUID();
   var logIds = [];
   var successCount = 0;

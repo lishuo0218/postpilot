@@ -1,6 +1,5 @@
-const nodemailer = require('nodemailer');
 const { pool } = require('../config/database');
-const { decrypt } = require('./encryption');
+const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 
 // 重试间隔（分钟）：5分钟、15分钟、30分钟
 const RETRY_INTERVALS_MINUTES = [5, 15, 30];
@@ -69,10 +68,7 @@ async function forwardInboxEmail(userId, inboxEmailId, forwardToEmail) {
     return { success: false, error: '未找到可用的SMTP配置' };
   }
 
-  const password = decrypt(smtpConfig.password_encrypted, smtpConfig.encryption_iv);
-  const fromEmail = smtpConfig.sender_name
-    ? '"' + smtpConfig.sender_name + '" <' + smtpConfig.username + '>'
-    : smtpConfig.username;
+  const fromEmail = buildFromAddress(smtpConfig);
 
   // 构建转发邮件：主题加 Fwd: 前缀
   const originalSubject = email.subject || '(无主题)';
@@ -93,15 +89,12 @@ async function forwardInboxEmail(userId, inboxEmailId, forwardToEmail) {
   const finalHtml = forwardHeader + (htmlBody || '');
   const finalText = forwardHeader.replace(/<[^>]*>/g, '') + '\n\n' + (textBody || '');
 
-  const transporter = nodemailer.createTransport({
-    host: smtpConfig.host,
-    port: smtpConfig.port,
-    secure: smtpConfig.secure === 1,
-    auth: {
-      user: smtpConfig.username,
-      pass: password
-    }
-  });
+  let transporter;
+  try {
+    transporter = await createSmtpTransport(smtpConfig);
+  } catch (transportErr) {
+    return { success: false, error: 'SMTP 连接不可用: ' + transportErr.message };
+  }
 
   const mailOptions = {
     from: fromEmail,

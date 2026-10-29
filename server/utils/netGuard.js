@@ -45,7 +45,8 @@ function isForbiddenIp(ip) {
  * @param {string} host - 域名或 IP（兼容 IPv6 方括号写法）
  * @throws {Error} 目标为内网/保留地址时抛出
  */
-async function assertPublicImapHost(host) {
+async function assertPublicImapHost(host, label) {
+  const name = label || 'IMAP';
   if (!host) return;
 
   // IPv6 字面量可能带方括号，先去掉再判断（isIP 对 '[::1]' 返回 0）
@@ -56,7 +57,7 @@ async function assertPublicImapHost(host) {
 
   if (net.isIP(bare)) {
     if (isForbiddenIp(bare)) {
-      throw new Error('IMAP 服务器地址不允许指向内网或保留地址');
+      throw new Error(name + ' 服务器地址不允许指向内网或保留地址');
     }
     return;
   }
@@ -70,12 +71,20 @@ async function assertPublicImapHost(host) {
   }
   for (var i = 0; i < addrs.length; i++) {
     if (isForbiddenIp(addrs[i].address)) {
-      throw new Error('IMAP 服务器域名解析到了内网或保留地址，已拦截');
+      throw new Error(name + ' 服务器域名解析到了内网或保留地址，已拦截');
     }
   }
 }
 
+/**
+ * 校验主机是否允许作为出站 SMTP 目标
+ * 与 IMAP 同一套禁止范围（私网/回环/链路本地/保留段），
+ * 别名导出仅为可读性，避免出现"用 IMAP 校验函数查 SMTP 地址"的困惑
+ */
+const assertPublicSmtpHost = (host) => assertPublicImapHost(host, 'SMTP');
+
 module.exports = {
   assertPublicImapHost,
+  assertPublicSmtpHost,
   isForbiddenIp
 };

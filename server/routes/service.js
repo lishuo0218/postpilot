@@ -1,9 +1,10 @@
 const express = require('express');
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
 const { pool } = require('../config/database');
-const { decrypt } = require('../utils/encryption');
+
 const { unifiedAuth } = require('../middleware/unifiedAuth');
+const { createSmtpTransport, buildFromAddress, sanitizeDisplayName } = require('../utils/smtpTransport');
+const { isValidEmail } = require('../utils/recipientHelper');
 
 const router = express.Router();
 
@@ -90,28 +91,35 @@ router.post('/send', async (req, res) => {
       config = configs[0];
     }
 
-    // 解密SMTP密码
-    const password = decrypt(config.password_encrypted, config.encryption_iv);
+    // 创建 transporter（工厂内含 SSRF 校验与超时，host 指向内网时直接拒绝）
+    let transporter;
+    try {
+      transporter = await createSmtpTransport(config);
+    } catch (transportErr) {
+      return res.status(400).json({ success: false, error: 'SMTP 连接不可用: ' + transportErr.message });
+    }
 
-    // 创建 transporter
-    const transporter = nodemailer.createTransport({
-      host: config.host,
-      port: config.port,
-      secure: config.secure === 1,
-      auth: {
-        user: config.username,
-        pass: password
+    // 构建发件人：fromName 同样可能被用于邮件头，统一净化
+    const fromEmail = buildFromAddress({ sender_name: sanitizeDisplayName(fromName || config.sender_name), username: config.username });
+
+    // 校验收件人格式并限制数量（防误发与 header 注入）
+    const recipientLists = { to: Array.isArray(to) ? to : [to], cc: cc ? (Array.isArray(cc) ? cc : [cc]) : [], bcc: bcc ? (Array.isArray(bcc) ? bcc : [bcc]) : [] };
+    const totalCount = recipientLists.to.length + recipientLists.cc.length + recipientLists.bcc.length;
+    if (totalCount === 0 || totalCount > 200) {
+      return res.status(400).json({ success: false, error: '收件人数量需在 1-200 之间' });
+    }
+    for (const [fieldName, list] of Object.entries(recipientLists)) {
+      for (const addr of list) {
+        if (!isValidEmail(addr)) {
+          return res.status(400).json({ success: false, error: fieldName + ' 地址格式不正确: ' + String(addr).substring(0, 100) });
+        }
       }
-    });
-
-    // 构建发件人
-    const senderName = fromName || config.sender_name || config.username;
-    const fromEmail = '"' + senderName + '" <' + config.username + '>';
+    }
 
     // 标准化收件人列表
-    const toList = Array.isArray(to) ? to : [to];
-    const ccList = cc ? (Array.isArray(cc) ? cc : [cc]) : [];
-    const bccList = bcc ? (Array.isArray(bcc) ? bcc : [bcc]) : [];
+    const toList = recipientLists.to;
+    const ccList = recipientLists.cc;
+    const bccList = recipientLists.bcc;
 
     const batchId = crypto.randomUUID();
     let sent = 0;

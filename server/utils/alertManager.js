@@ -1,8 +1,7 @@
 const { pool } = require('../config/database');
 const { EmailCodeUtil } = require('./emailCode');
 const { getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage } = require('./wecomPush');
-const { decrypt } = require('./encryption');
-const nodemailer = require('nodemailer');
+const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 
 // 告警冷却时间（毫秒）：30 分钟
 const COOLDOWN_MS = 30 * 60 * 1000;
@@ -133,15 +132,8 @@ async function notifyEmail(userId, title, description, details) {
     const securityEmailInfo = await EmailCodeUtil.getSecurityEmail(userId);
     if (!securityEmailInfo) return false;
 
-    const password = decrypt(smtpConfig.password_encrypted, smtpConfig.encryption_iv);
-    const transporter = nodemailer.createTransport({
-      host: smtpConfig.host,
-      port: smtpConfig.port,
-      secure: smtpConfig.secure === 1,
-      auth: { user: smtpConfig.username, pass: password }
-    });
+    const transporter = await createSmtpTransport(smtpConfig);
 
-    const senderName = smtpConfig.sender_name || '个人邮局';
     const detailsHtml = buildDetailsHtml(details);
 
     const htmlContent = `
@@ -158,7 +150,7 @@ async function notifyEmail(userId, title, description, details) {
     `;
 
     await transporter.sendMail({
-      from: `"${senderName}" <${smtpConfig.username}>`,
+      from: buildFromAddress(smtpConfig),
       to: securityEmailInfo.email,
       subject: '【安全告警】' + title,
       html: htmlContent

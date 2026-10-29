@@ -49,7 +49,27 @@ async function getRecipientName(email, userId, recipientNamesMap) {
   return emailAddress.split('@')[0];
 }
 
+const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * 校验邮箱地址格式（支持 "姓名 <a@b.com>" 与纯地址两种写法）
+ * 同时拒绝换行/尖括号外的引号等可破坏邮件头结构的字符，防 header 注入
+ * @param {string} email - 收件人字符串
+ * @returns {boolean}
+ */
+function isValidEmail(email) {
+  if (!email || typeof email !== 'string') return false;
+  var trimmed = email.trim();
+  if (!trimmed || trimmed.length > 254) return false;
+  // 显示名与地址都不得含换行/控制符；地址部分必须符合基本格式
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  var addr = extractEmailAddress(trimmed);
+  return EMAIL_FORMAT_RE.test(addr);
+}
+
 module.exports = {
   extractEmailAddress,
-  getRecipientName
+  getRecipientName,
+  isValidEmail
 };

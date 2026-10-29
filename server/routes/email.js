@@ -2,13 +2,13 @@ const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
-const nodemailer = require('nodemailer');
 const multer = require('multer');
 const { pool } = require('../config/database');
-const { decrypt } = require('../utils/encryption');
+
 const { scheduleTask, cancelTimer, rescheduleTask } = require('../utils/scheduler');
 const { deleteSentEmailsFromServer } = require('../utils/sentSync');
-const { getRecipientName, extractEmailAddress } = require('../utils/recipientHelper');
+const { getRecipientName, extractEmailAddress, isValidEmail } = require('../utils/recipientHelper');
+const { createSmtpTransport, buildFromAddress } = require('../utils/smtpTransport');
 const { authMiddleware } = require('../middleware/auth');
 
 const router = express.Router();
@@ -164,8 +164,36 @@ function cleanupFiles(files) {
   });
 }
 
+// 上传大小预检：multer 是先落盘再校验，这里在进入 multer 前先拒绝超大请求，
+// 避免磁盘被无效上传占满（multipart 开销很小，55MB 留了余量）
+function checkUploadSize(req, res, next) {
+  var cl = parseInt(req.headers['content-length'] || '0', 10);
+  if (cl > 55 * 1024 * 1024) {
+    return res.status(413).json({ error: '附件总大小不能超过50MB' });
+  }
+  next();
+}
+
+/**
+ * 解析并校验收件人列表：逐个验证格式，非法地址直接拒绝（防 header 注入/误发）
+ * @returns {string[]} 合法收件人列表
+ * @throws {Error} 存在非法地址或超出数量上限时抛出
+ */
+function validateRecipients(recipientsStr, maxCount) {
+  var list = parseRecipients(recipientsStr);
+  if (list.length > maxCount) {
+    throw new Error('收件人数量不能超过 ' + maxCount + ' 个');
+  }
+  for (var i = 0; i < list.length; i++) {
+    if (!isValidEmail(list[i])) {
+      throw new Error('收件人地址格式不正确: ' + list[i].substring(0, 100));
+    }
+  }
+  return list;
+}
+
 // 发送邮件
-router.post('/send', upload.array('attachments', 20), async (req, res) => {
+router.post('/send', checkUploadSize, upload.array('attachments', 20), async (req, res) => {
   try {
     const { smtpConfigId, to, cc, bcc, subject, body, isHtml } = req.body;
 
@@ -203,19 +231,27 @@ router.post('/send', upload.array('attachments', 20), async (req, res) => {
     }
 
     const config = configs[0];
-    const password = decrypt(config.password_encrypted, config.encryption_iv);
 
-    const transporter = nodemailer.createTransport({
-      host: config.host,
-      port: config.port,
-      secure: config.secure === 1,
-      auth: {
-        user: config.username,
-        pass: password
-      }
-    });
+    // 校验收件人（to/cc/bcc 合计上限 200，逐个验证格式）
+    try {
+      validateRecipients(to, 200);
+      if (cc) validateRecipients(cc, 200);
+      if (bcc) validateRecipients(bcc, 200);
+    } catch (valErr) {
+      cleanupFiles(req.files);
+      return res.status(400).json({ error: valErr.message });
+    }
 
-    const fromEmail = config.sender_name ? '"' + config.sender_name + '" <' + config.username + '>' : config.username;
+    let transporter;
+
+    try {
+      transporter = await createSmtpTransport(config);
+    } catch (transportErr) {
+      cleanupFiles(req.files);
+      return res.status(400).json({ error: 'SMTP 连接不可用: ' + transportErr.message });
+    }
+
+    const fromEmail = buildFromAddress(config);
     const attachments = buildAttachments(req.files);
     const attachmentsInfo = buildAttachmentsInfo(req.files);
 
@@ -243,52 +279,84 @@ router.post('/send', upload.array('attachments', 20), async (req, res) => {
         .concat(ccRecipients.map(function (r) { return { email: r, type: 'cc' }; }))
         .concat(bccRecipients.map(function (r) { return { email: r, type: 'bcc' }; }));
 
+      let sent = 0;
+      let failed = 0;
+      const sendErrors = [];
+
       for (const target of allTargets) {
         const trackingId = crypto.randomUUID();
 
-        // 根据收件人邮箱获取姓名，替换 {{recipient_name}}
-        const targetEmail = extractEmailAddress(target.email);
-        const recipientName = await getRecipientName(targetEmail, req.user.id, recipientNamesMap);
-        const personalizedHtml = replaceRecipientName(body, recipientName);
-        const trackedHtml = embedTrackingPixel(personalizedHtml, trackingId, req);
+        try {
+          // 根据收件人邮箱获取姓名，替换 {{recipient_name}}
+          const targetEmail = extractEmailAddress(target.email);
+          const recipientName = await getRecipientName(targetEmail, req.user.id, recipientNamesMap);
+          const personalizedHtml = replaceRecipientName(body, recipientName);
+          const trackedHtml = embedTrackingPixel(personalizedHtml, trackingId, req);
 
-        const mailOptions = {
-          from: fromEmail,
-          to: target.email,
-          subject: subject,
-          html: trackedHtml,
-          attachments: attachments
-        };
+          const mailOptions = {
+            from: fromEmail,
+            to: target.email,
+            subject: subject,
+            html: trackedHtml,
+            attachments: attachments
+          };
 
-        const info = await transporter.sendMail(mailOptions);
+          const info = await transporter.sendMail(mailOptions);
 
-        const [result] = await pool.query(
-          'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, tracking_id, trackable, batch_id, attachments, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [
-            req.user.id,
-            smtpConfigId,
-            config.username,
-            target.email,
-            null,
-            null,
-            subject,
-            null,
-            trackedHtml,
-            'success',
-            trackingId,
-            1,
-            batchId,
-            attachmentsInfo,
-            info.messageId || null
-          ]
-        );
-        logIds.push(result.insertId);
+          const [result] = await pool.query(
+            'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, tracking_id, trackable, batch_id, attachments, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+              req.user.id,
+              smtpConfigId,
+              config.username,
+              target.email,
+              null,
+              null,
+              subject,
+              null,
+              trackedHtml,
+              'success',
+              trackingId,
+              1,
+              batchId,
+              attachmentsInfo,
+              info.messageId || null
+            ]
+          );
+          logIds.push(result.insertId);
+          sent++;
+        } catch (sendErr) {
+          // 逐收件人容错：单个失败不中断批次，汇总返回
+          failed++;
+          sendErrors.push({ email: target.email, error: sendErr.message });
+          console.error('发送邮件给 ' + target.email + ' 失败:', sendErr.message);
+          try {
+            await pool.query(
+              'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, subject, body_html, status, error_message, trackable, batch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+              [req.user.id, smtpConfigId, config.username, target.email, subject, null, 'failed', sendErr.message, 0, batchId]
+            );
+          } catch (logErr) {
+            console.error('记录失败日志出错:', logErr.message);
+          }
+        }
       }
 
-      transporter.close();
-      // 发送成功，清理本地附件文件
       cleanupFiles(req.files);
-      res.json({ message: '邮件发送成功', logIds: logIds, batchId: batchId });
+
+      if (failed === 0) {
+        res.json({ message: '邮件发送成功', logIds: logIds, batchId: batchId, sent: sent });
+      } else if (sent === 0) {
+        res.status(500).json({ error: '邮件发送失败', batchId: batchId, sent: 0, failed: failed, errors: sendErrors });
+      } else {
+        res.json({
+          message: '部分邮件发送失败，其余已成功',
+          batchId: batchId,
+          logIds: logIds,
+          sent: sent,
+          failed: failed,
+          errors: sendErrors
+        });
+      }
     } else {
       // 纯文本邮件：不拆分，不追踪
       const mailOptions = {

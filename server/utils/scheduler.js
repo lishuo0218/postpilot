@@ -1,9 +1,8 @@
-const nodemailer = require('nodemailer');
 const path = require('path');
 const fs = require('fs');
 const { pool } = require('../config/database');
-const { decrypt } = require('../utils/encryption');
 const { getRecipientName } = require('./recipientHelper');
+const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 
 // 内存中的定时器映射：logId -> timeoutId
 const scheduledTimers = new Map();
@@ -90,13 +89,18 @@ async function loadPendingTasks() {
   }
 }
 
+// setTimeout 上限为 2^31-1ms（约24.8天），超过会被 Node 钉为 1ms 立即触发。
+// 超长 delay 采用分段调度：每次最多等一个上限时长，触发后由 executeTask
+// 复查 scheduled_at，未到期则继续调度剩余时间，直到真正到期才发送。
+const MAX_TIMER_DELAY = 2147483647;
+
 /**
  * 调度单个任务
  */
 function scheduleTask(logRow) {
   const scheduledTime = new Date(logRow.scheduled_at).getTime();
   const now = Date.now();
-  const delay = scheduledTime - now;
+  let delay = scheduledTime - now;
 
   if (delay <= 0) {
     // 已过期的任务，立即执行
@@ -104,14 +108,19 @@ function scheduleTask(logRow) {
     return;
   }
 
+  // 超过 setTimeout 上限时钳到上限，到期后由 executeTask 复查并续调度
+  if (delay > MAX_TIMER_DELAY) {
+    delay = MAX_TIMER_DELAY;
+  }
+
   // 设置定时器
   const timerId = setTimeout(() => {
-    executeTask(logRow.id);
     scheduledTimers.delete(logRow.id);
+    executeTask(logRow.id);
   }, delay);
 
   scheduledTimers.set(logRow.id, timerId);
-  console.log(`定时任务已调度: ID=${logRow.id}, 计划发送时间=${logRow.scheduled_at}`);
+  console.log(`定时任务已调度: ID=${logRow.id}, 计划发送时间=${logRow.scheduled_at}${delay === MAX_TIMER_DELAY ? '（分段调度，到期前会自动续期）' : ''}`);
 }
 
 /**
@@ -146,6 +155,8 @@ async function rescheduleTask(logId) {
  * 执行定时发送任务
  */
 async function executeTask(logId) {
+  // 分段调度中间唤醒时会重新调度自身，此时 finally 中不能删除新定时器
+  let rescheduled = false;
   try {
     const [rows] = await pool.query(
       'SELECT * FROM email_logs WHERE id = ? AND status = ?',
@@ -158,6 +169,16 @@ async function executeTask(logId) {
     }
 
     const log = rows[0];
+
+    // 到期复查：分段调度的中间唤醒、或异常提前触发时，
+    // 若尚未到期则重新调度剩余时间，绝不提前发送
+    const remainingMs = new Date(log.scheduled_at).getTime() - Date.now();
+    if (remainingMs > 0) {
+      console.log(`定时任务未到期，继续等待: ID=${logId}, 剩余 ${Math.round(remainingMs / 1000)} 秒`);
+      scheduleTask(log);
+      rescheduled = true;
+      return;
+    }
 
     // 获取SMTP配置
     const [configs] = await pool.query(
@@ -175,19 +196,10 @@ async function executeTask(logId) {
     }
 
     const config = configs[0];
-    const password = decrypt(config.password_encrypted, config.encryption_iv);
 
-    const transporter = nodemailer.createTransport({
-      host: config.host,
-      port: config.port,
-      secure: config.secure === 1,
-      auth: {
-        user: config.username,
-        pass: password
-      }
-    });
+    const transporter = await createSmtpTransport(config);
 
-    const fromEmail = config.sender_name ? '"' + config.sender_name + '" <' + config.username + '>' : config.username;
+    const fromEmail = buildFromAddress(config);
 
     const mailOptions = {
       from: fromEmail,
@@ -205,7 +217,12 @@ async function executeTask(logId) {
           path: path.join(attachmentsDir, att.filename)
         };
       }).filter(function (att) {
-        return fs.existsSync(att.path);
+        var exists = fs.existsSync(att.path);
+        if (!exists) {
+          // 附件文件丢失时不再静默降级，明确留痕便于排查
+          console.warn(`定时邮件附件文件已丢失: ID=${logId}, file=${att.filename}`);
+        }
+        return exists;
       });
     }
 
@@ -272,7 +289,9 @@ async function executeTask(logId) {
       console.error('更新失败状态出错:', updateErr);
     }
   } finally {
-    scheduledTimers.delete(logId);
+    if (!rescheduled) {
+      scheduledTimers.delete(logId);
+    }
   }
 }
 

@@ -4,9 +4,31 @@ const { encrypt, decrypt } = require('../utils/encryption');
 const { authMiddleware } = require('../middleware/auth');
 const { getWecomPushSettings, sendTestPush } = require('../utils/wecomPush');
 const { startIdleForUser, stopIdleForAccount } = require('../utils/inboxIdle');
-const { assertPublicImapHost } = require('../utils/netGuard');
+const { createSmtpTransport } = require('../utils/smtpTransport');
+const { assertPublicImapHost, assertPublicSmtpHost } = require('../utils/netGuard');
+const { sanitizeDisplayName } = require('../utils/smtpTransport');
 
 const router = express.Router();
+
+/**
+ * 校验 SMTP 出站参数：host SSRF、端口范围、sender_name 净化
+ * @returns {{ host, port, sender_name }} 校验后的字段
+ * @throws {Error} 校验失败时抛出，由调用方返回 400
+ */
+async function validateSmtpOutbound({ host, port, sender_name }) {
+  // SSRF 防护：SMTP 服务器不允许指向回环/私网/链路本地/保留地址
+  await assertPublicSmtpHost(host);
+
+  const portNum = parseInt(port, 10);
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    throw new Error('端口必须是 1-65535 之间的整数');
+  }
+
+  // sender_name 会进入 From 头，剥离可破坏邮件头结构的字符
+  const cleanSender = sender_name ? sanitizeDisplayName(sender_name) : null;
+
+  return { host, port: portNum, sender_name: cleanSender || null };
+}
 
 router.use(authMiddleware);
 
@@ -61,6 +83,17 @@ router.post('/', async (req, res) => {
       }
     }
 
+    // SMTP 出站校验：host SSRF、端口范围、sender_name 净化
+    let outbound;
+    try {
+      outbound = await validateSmtpOutbound({ host, port, sender_name });
+    } catch (guardErr) {
+      return res.status(400).json({ error: guardErr.message });
+    }
+    host = outbound.host;
+    port = outbound.port;
+    sender_name = outbound.sender_name;
+
     const { encrypted, iv } = encrypt(password);
 
     const [result] = await pool.query(
@@ -86,13 +119,18 @@ router.put('/:id', async (req, res) => {
     const { name, host, port, username, password, secure, sender_name, imap_host, imap_port, imap_secure } = req.body;
 
     const [existing] = await pool.query(
-      'SELECT id FROM smtp_configs WHERE id = ? AND user_id = ?',
+      'SELECT * FROM smtp_configs WHERE id = ? AND user_id = ?',
       [id, req.user.id]
     );
 
     if (existing.length === 0) {
       return res.status(404).json({ error: 'SMTP配置不存在' });
     }
+
+    // 部分更新时回退到数据库中的旧值，避免未传字段被置 NULL
+    const effHost = host || existing[0].host;
+    const effPort = (port === undefined || port === null || port === '') ? existing[0].port : port;
+    const effSender = sender_name === undefined ? existing[0].sender_name : sender_name;
 
     // SSRF 防护：IMAP 地址不允许指向内网/保留地址
     if (imap_host) {
@@ -101,6 +139,16 @@ router.put('/:id', async (req, res) => {
       } catch (guardErr) {
         return res.status(400).json({ error: guardErr.message });
       }
+    }
+
+    // SMTP 出站校验：host SSRF、端口范围、sender_name 净化
+    try {
+      const outbound = await validateSmtpOutbound({ host: effHost, port: effPort, sender_name: effSender });
+      host = outbound.host;
+      port = outbound.port;
+      sender_name = outbound.sender_name;
+    } catch (guardErr) {
+      return res.status(400).json({ error: guardErr.message });
     }
 
     if (password) {
@@ -196,18 +244,14 @@ router.post('/test/:id', async (req, res) => {
     }
 
     const config = configs[0];
-    const password = decrypt(config.password_encrypted, config.encryption_iv);
 
-    const nodemailer = require('nodemailer');
-    const transporter = nodemailer.createTransport({
-      host: config.host,
-      port: config.port,
-      secure: config.secure === 1,
-      auth: {
-        user: config.username,
-        pass: password
-      }
-    });
+    // SSRF 防护：历史遗留的内网配置也会在测试时被拦下
+    let transporter;
+    try {
+      transporter = await createSmtpTransport(config);
+    } catch (transportErr) {
+      return res.status(400).json({ error: 'SMTP连接测试失败: ' + transportErr.message });
+    }
 
     await transporter.verify();
     transporter.close();

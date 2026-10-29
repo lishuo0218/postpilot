@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { pool } = require('../config/database');
 const { getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage, generateEmailViewUrl } = require('./wecomPush');
 const { decrypt } = require('./encryption');
+const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 const { syncReadStatusToServer, deleteEmailsFromServer } = require('./inboxSync');
 const { forwardInboxEmail } = require('./autoForward');
 const { runAgentLoop, initReminderTable, startReminderChecker } = require('./agentEngine');
@@ -1583,20 +1584,18 @@ async function sendEmailFromBot(userId, data) {
   }
 
   const smtpConfig = configs[0];
-  const password = decrypt(smtpConfig.password_encrypted, smtpConfig.encryption_iv);
 
-  const nodemailer = require('nodemailer');
-  const transporter = nodemailer.createTransport({
-    host: smtpConfig.host,
-    port: smtpConfig.port,
-    secure: smtpConfig.secure === 1,
-    auth: { user: smtpConfig.username, pass: password }
-  });
+  let transporter;
+  try {
+    transporter = await createSmtpTransport(smtpConfig);
+  } catch (transportErr) {
+    return { success: false, error: 'SMTP 连接不可用: ' + transportErr.message };
+  }
 
   const htmlBody = body.replace(/\n/g, '<br>');
 
   await transporter.sendMail({
-    from: '"' + (smtpConfig.sender_name || '个人邮局') + '" <' + smtpConfig.username + '>',
+    from: buildFromAddress(smtpConfig),
     to: recipient,
     subject: subject,
     html: htmlBody

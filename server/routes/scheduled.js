@@ -7,6 +7,7 @@ const multer = require('multer');
 const { pool } = require('../config/database');
 const { decrypt } = require('../utils/encryption');
 const { scheduleTask, cancelTimer, rescheduleTask } = require('../utils/scheduler');
+const { isValidEmail } = require('../utils/recipientHelper');
 const { authMiddleware } = require('../middleware/auth');
 
 const router = express.Router();
@@ -64,6 +65,63 @@ function cleanupFiles(files) {
   });
 }
 
+// 上传大小预检：在进入 multer 前拒绝超大请求，避免磁盘被无效上传占满
+function checkUploadSize(req, res, next) {
+  var cl = parseInt(req.headers['content-length'] || '0', 10);
+  if (cl > 55 * 1024 * 1024) {
+    return res.status(413).json({ error: '附件总大小不能超过50MB' });
+  }
+  next();
+}
+
+/**
+ * 解析并校验收件人列表：逐个验证格式，非法地址直接拒绝
+ */
+function validateRecipients(recipientsStr, maxCount) {
+  var list = parseRecipients(recipientsStr);
+  if (list.length > maxCount) {
+    throw new Error('收件人数量不能超过 ' + maxCount + ' 个');
+  }
+  for (var i = 0; i < list.length; i++) {
+    if (!isValidEmail(list[i])) {
+      throw new Error('收件人地址格式不正确: ' + list[i].substring(0, 100));
+    }
+  }
+  return list;
+}
+
+/**
+ * 清理已被取消任务引用的上传附件文件
+ * 仅删除我们自己上传的文件（通过 originalName 字段识别），
+ * IMAP 同步入库的记录附件元信息无此字段，不会被误删
+ */
+function cleanupCancelledAttachments(rows) {
+  var seen = {};
+  rows.forEach(function (row) {
+    if (!row.attachments) return;
+    var atts;
+    try {
+      atts = typeof row.attachments === 'string' ? JSON.parse(row.attachments) : row.attachments;
+    } catch (e) {
+      return;
+    }
+    if (!Array.isArray(atts)) return;
+    atts.forEach(function (att) {
+      // originalName 是本站上传附件的标识；同一批次多行共享同一文件，去重后只删一次
+      if (!att || !att.originalName || !att.filename || seen[att.filename]) return;
+      seen[att.filename] = true;
+      var filePath = path.join(uploadsDir, att.filename);
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      } catch (e) {
+        console.error('清理已取消任务的附件失败:', e);
+      }
+    });
+  });
+}
+
 router.use(authMiddleware);
 
 // 解析收件人列表
@@ -73,7 +131,7 @@ function parseRecipients(recipientsStr) {
 }
 
 // 创建定时邮件
-router.post('/schedule', upload.array('attachments', 20), async (req, res) => {
+router.post('/schedule', checkUploadSize, upload.array('attachments', 20), async (req, res) => {
   try {
     const { smtpConfigId, to, cc, bcc, subject, body, isHtml, scheduledAt, recipientNames } = req.body;
 
@@ -109,6 +167,16 @@ router.post('/schedule', upload.array('attachments', 20), async (req, res) => {
         cleanupFiles(req.files);
         return res.status(400).json({ error: '附件总大小不能超过50MB' });
       }
+    }
+
+    // 校验收件人（to/cc/bcc 合计上限 200，逐个验证格式）
+    try {
+      validateRecipients(to, 200);
+      if (cc) validateRecipients(cc, 200);
+      if (bcc) validateRecipients(bcc, 200);
+    } catch (valErr) {
+      cleanupFiles(req.files);
+      return res.status(400).json({ error: valErr.message });
     }
 
     // 验证SMTP配置存在
@@ -299,7 +367,7 @@ router.put('/cancel/:id', async (req, res) => {
     // 如果有 batch_id，取消同批次所有邮件
     if (log.batch_id) {
       const [batchRows] = await pool.query(
-        'SELECT id FROM email_logs WHERE batch_id = ? AND user_id = ? AND status = ?',
+        'SELECT id, attachments FROM email_logs WHERE batch_id = ? AND user_id = ? AND status = ?',
         [log.batch_id, req.user.id, 'pending']
       );
 
@@ -310,12 +378,17 @@ router.put('/cancel/:id', async (req, res) => {
           [row.id]
         );
       }
+
+      // 取消后附件不再被任何任务引用，清理上传文件
+      cleanupCancelledAttachments(batchRows);
     } else {
       cancelTimer(parseInt(logId));
       await pool.query(
         "UPDATE email_logs SET status = 'cancelled' WHERE id = ?",
         [logId]
       );
+
+      cleanupCancelledAttachments(rows);
     }
 
     res.json({ message: '定时邮件已取消' });
