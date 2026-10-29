@@ -7,7 +7,7 @@
 | 文件 | 说明 | 权限 |
 |------|------|------|
 | `ca-cert.pem` | CA 根证书 | 644 (公开) |
-| `ca-key.pem` | CA 私钥 | 600 (仅所有者) |
+| `ca-key.pem` | CA 私钥 | **已移出本目录**，见下方说明 |
 | `server-cert.pem` | post.lishuo.top 服务端证书 | 644 (公开) |
 | `server-key.pem` | post.lishuo.top 服务端私钥 | 600 (仅所有者) |
 | `client-cert.pem` | lishuo.top 客户端证书 | 644 (公开) |
@@ -41,16 +41,17 @@
 
 ```bash
 # 重新生成服务端证书
+# 注意：CA 私钥已移出 webroot（/root/ca-private/ca-key.pem，仅 root 可读）
 cd /www/wwwroot/post.lishuo.top/certs
 openssl req -newkey rsa:2048 -nodes -keyout server-key.pem -out server-csr.pem \
   -subj "/CN=post.lishuo.top/O=lishuo.top/C=CN"
-openssl x509 -req -in server-csr.pem -CA ca-cert.pem -CAkey ca-key.pem \
+openssl x509 -req -in server-csr.pem -CA ca-cert.pem -CAkey /root/ca-private/ca-key.pem \
   -CAcreateserial -out server-cert.pem -days 365
 
 # 重新生成客户端证书
 openssl req -newkey rsa:2048 -nodes -keyout client-key.pem -out client-csr.pem \
   -subj "/CN=lishuo.top/O=lishuo.top/C=CN"
-openssl x509 -req -in client-csr.pem -CA ca-cert.pem -CAkey ca-key.pem \
+openssl x509 -req -in client-csr.pem -CA ca-cert.pem -CAkey /root/ca-private/ca-key.pem \
   -CAcreateserial -out client-cert.pem -days 365
 
 # 重启服务
@@ -60,6 +61,9 @@ pm2 restart all
 ## 安全注意事项
 
 ⚠️ **重要**: 
-- CA 私钥 (`ca-key.pem`) 必须安全保管，建议离线存储
+- CA 私钥 (`ca-key.pem`) **已移至 `/root/ca-private/`（目录 700，仅 root 可读），不随 webroot 部署/备份**；
+  如需更高强度保障，建议额外拷贝至离线介质（加密 U 盘/密码管理器附件）并从服务器删除
 - 客户端私钥 (`client-key.pem`) 不应外传
 - 定期检查证书有效期
+- 本项目认证链路依赖 CA 链校验（`unifiedAuth` 要求 `socket.authorized === true`），
+  轮换 CA 或客户端证书后务必运行 `node server/scripts/test_mtls.js` 回归验证

@@ -9,7 +9,6 @@
   },
   "dependencies": {
     "axios": "^1.21.0",
-    "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.6",
     "dotenv": "^16.4.5",
     "express": "^4.22.3",
@@ -21,12 +20,11 @@
     "lunar-javascript": "^1.7.7",
     "mailparser": "^3.12.4",
     "mammoth": "^1.13.0",
-    "multer": "^1.4.5-lts.1",
+    "multer": "^2.5.0",
     "mysql2": "^3.24.6",
     "nodemailer": "^10.2.1",
     "otplib": "^13.4.1",
     "pdf-parse": "^1.1.1",
-    "qrcode": "^1.5.4",
     "ws": "^8.21.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
