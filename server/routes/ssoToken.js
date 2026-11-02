@@ -73,18 +73,20 @@ router.post('/token', unifiedAuth({ requireAuth: true, allowService: true }), as
 
 /**
  * POST /api/sso/validate
- * 
- * 验证 Token 有效性（供其他系统调用）
- * 
+ *
+ * 验证 Token 有效性（供其他受信任系统调用）
+ * M-6：必须经过统一认证（mTLS 或已认证的 Bearer）——原实现完全无鉴权，
+ * 构成 token 校验预言机：任何人可离线确认任意 token 的有效性与载荷内容。
+ *
  * 请求体：
  * - token: string JWT Token
- * 
+ *
  * 响应：
  * - valid: boolean
- * - user?: Object 用户信息（验证成功时）
+ * - user?: Object 用户信息（验证成功时，仅对已认证调用方返回）
  * - error?: string 错误信息
  */
-router.post('/validate', (req, res) => {
+router.post('/validate', unifiedAuth({ requireAuth: true, allowService: true }), (req, res) => {
   try {
     const { token } = req.body;
     

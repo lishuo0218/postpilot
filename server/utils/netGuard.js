@@ -62,12 +62,13 @@ async function assertPublicImapHost(host, label) {
     return;
   }
 
-  // 域名：解析后逐一校验（解析失败不拦截，交由后续连接流程自然报错）
+  // 域名：解析后逐一校验（解析失败默认拒绝：无法确认目标为公网地址时不应放行，
+  // 且后续连接本也必然失败，此处提前拦截同时消除"解析失败被静默放行"的隐患）
   var addrs;
   try {
     addrs = await dns.lookup(bare, { all: true, verbatim: true });
   } catch (e) {
-    return;
+    throw new Error(name + ' 服务器域名解析失败，已拒绝连接');
   }
   for (var i = 0; i < addrs.length; i++) {
     if (isForbiddenIp(addrs[i].address)) {
@@ -83,8 +84,30 @@ async function assertPublicImapHost(host, label) {
  */
 const assertPublicSmtpHost = (host) => assertPublicImapHost(host, 'SMTP');
 
+/**
+ * 校验出站 HTTP(S) API 地址（AI 接口等用户可配置的 baseUrl）
+ * 仅放行 http/https 协议，且 hostname 必须为公网地址（复用 IMAP/SMTP 同一套禁止范围）
+ * @param {string} urlStr - 完整 URL（如 https://api.deepseek.com）
+ * @param {string} [label] - 错误信息中的名称标识
+ * @throws {Error} 协议不支持或指向内网/保留地址时抛出
+ */
+async function assertPublicHttpUrl(urlStr, label) {
+  const name = label || 'API';
+  let parsed;
+  try {
+    parsed = new URL(String(urlStr).trim());
+  } catch (e) {
+    throw new Error(name + ' 地址格式不正确');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(name + ' 地址仅支持 http/https 协议');
+  }
+  await assertPublicImapHost(parsed.hostname, name);
+}
+
 module.exports = {
   assertPublicImapHost,
   assertPublicSmtpHost,
+  assertPublicHttpUrl,
   isForbiddenIp
 };

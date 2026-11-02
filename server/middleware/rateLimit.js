@@ -63,6 +63,11 @@ function startBlacklistRefresh() {
 function ipBlacklistMiddleware(req, res, next) {
   var clientIp = getClientIp(req);
   if (ipBlacklist.has(clientIp)) {
+    // H-1：黑名单命中记录安全事件（延迟 require 避免加载顺序问题）
+    try {
+      const { SecurityLogger } = require('../utils/securityLogger');
+      SecurityLogger.log({ userId: null, eventType: 'ip_blacklist_hit', req, details: { ip: clientIp }, success: false }).catch(function () {});
+    } catch (e) { /* 日志组件异常不阻断主流程 */ }
     return res.status(403).json({ error: '访问被拒绝', code: 'IP_BLOCKED' });
   }
   next();

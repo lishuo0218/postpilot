@@ -29,7 +29,8 @@ const storage = multer.diskStorage({
   filename: function (req, file, cb) {
     // multer 默认以 latin1 解码 originalname，中文文件名会乱码，需转回 utf8
     file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8');
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    // L-4：文件名随机段改用密码学随机，避免可预测命名
+    const uniqueSuffix = crypto.randomUUID() + '-' + Date.now();
     const ext = path.extname(file.originalname);
     const baseName = path.basename(file.originalname, ext);
     cb(null, baseName + '-' + uniqueSuffix + ext);

@@ -148,9 +148,21 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: '备注内容过长' });
     }
 
+    // L-2：校验分组归属 —— 防止把联系人挂到其他用户的分组 id 上造成跨用户数据引用
+    let groupIdValue = groupId || null;
+    if (groupIdValue) {
+      const [groupRows] = await pool.query(
+        'SELECT id FROM contact_groups WHERE id = ? AND user_id = ?',
+        [groupIdValue, req.user.id]
+      );
+      if (groupRows.length === 0) {
+        return res.status(400).json({ error: '分组不存在或无权使用' });
+      }
+    }
+
     const [result] = await pool.query(
       'INSERT INTO contacts (user_id, name, email, phone, company, notes, group_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [req.user.id, name, email, phone || null, company || null, notes || null, groupId || null]
+      [req.user.id, name, email, phone || null, company || null, notes || null, groupIdValue]
     );
     res.json({ message: '联系人创建成功', id: result.insertId });
   } catch (err) {
@@ -171,9 +183,21 @@ router.put('/:id', async (req, res) => {
       return res.status(400).json({ error: '联系人邮箱不能为空' });
     }
 
+    // L-2：校验分组归属（同创建逻辑）
+    let groupIdValue = groupId || null;
+    if (groupIdValue) {
+      const [groupRows] = await pool.query(
+        'SELECT id FROM contact_groups WHERE id = ? AND user_id = ?',
+        [groupIdValue, req.user.id]
+      );
+      if (groupRows.length === 0) {
+        return res.status(400).json({ error: '分组不存在或无权使用' });
+      }
+    }
+
     const [result] = await pool.query(
       'UPDATE contacts SET name = ?, email = ?, phone = ?, company = ?, notes = ?, group_id = ? WHERE id = ? AND user_id = ?',
-      [name, email, phone || null, company || null, notes || null, groupId || null, req.params.id, req.user.id]
+      [name, email, phone || null, company || null, notes || null, groupIdValue, req.params.id, req.user.id]
     );
 
     if (result.affectedRows === 0) {
@@ -380,6 +404,10 @@ async function generateAiProfile(aiConfig, contact, receivedEmails, sentEmails) 
   const apiKey = decrypt(aiConfig.api_key_encrypted, aiConfig.encryption_iv);
   const baseUrl = aiConfig.api_base_url || 'https://api.deepseek.com';
   const model = aiConfig.model || 'deepseek-v4-flash';
+
+  // H-2：与 ai.js 一致 —— 出站前校验 baseUrl 不指向内网/保留地址
+  const { assertPublicHttpUrl } = require('../utils/netGuard');
+  await assertPublicHttpUrl(baseUrl, 'AI API');
 
   // 构建邮件摘要（限制数量和长度，避免 token 过多）
   const maxEmails = 30;

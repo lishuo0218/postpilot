@@ -152,4 +152,4 @@ function optionalAuth(req, res, next) {
  * 验证SSO token是否在认证服务中仍然有效
  * 【已废弃】旧 SSO 链路随统一认证硬下线移除，本函数不再被任何路由使用
  */
-module.exports = { authMiddleware, optionalAuth, validateUserStatus, invalidateOidcSid };
+module.exports = { authMiddleware, optionalAuth, validateUserStatus, invalidateOidcSid, oidcSidRevoked };

@@ -6,12 +6,19 @@ const multer = require('multer');
 const { pool } = require('../config/database');
 const { encrypt, decrypt } = require('../utils/encryption');
 const { authMiddleware } = require('../middleware/auth');
+const { assertPublicHttpUrl } = require('../utils/netGuard');
 const { loadUserProfile, saveAutoMemories, selectRelevantNotes } = require('./knowledge');
 const { runAgentLoop } = require('../utils/agentEngine');
 
 const router = express.Router();
 
 router.use(authMiddleware);
+
+// H-2：AI API 地址 SSRF 校验 —— baseUrl 由用户配置，出站前必须确认指向公网地址，
+// 防止将其指向 127.0.0.1/内网地址进行内网服务探测（复用 netGuard 的 IMAP/SMTP 同套禁止范围）
+async function assertAiBaseUrl(baseUrl) {
+  await assertPublicHttpUrl(baseUrl, 'AI API');
+}
 
 // 文件上传配置
 const upload = multer({
@@ -70,6 +77,13 @@ router.post('/config', async (req, res) => {
 
     const baseUrl = api_base_url || 'https://api.deepseek.com';
     const modelName = model || 'deepseek-v4-flash';
+
+    // H-2：保存前校验 baseUrl 不指向内网/保留地址
+    try {
+      await assertAiBaseUrl(baseUrl);
+    } catch (e) {
+      return res.status(400).json({ error: e.message });
+    }
 
     // 检查是否已有配置
     const [existing] = await pool.query(
@@ -143,6 +157,13 @@ router.post('/config/test', async (req, res) => {
 
     const baseUrl = api_base_url || 'https://api.deepseek.com';
     const modelName = model || 'deepseek-chat';
+
+    // H-2：连通性测试同样禁止指向内网/保留地址
+    try {
+      await assertAiBaseUrl(baseUrl);
+    } catch (e) {
+      return res.json({ success: false, message: e.message });
+    }
 
     // 发送一个最小请求验证连通性
     const response = await fetch(baseUrl + '/v1/chat/completions', {
@@ -282,6 +303,13 @@ router.post('/chat', async (req, res) => {
     const apiKey = decrypt(config.api_key_encrypted, config.encryption_iv);
     const baseUrl = config.api_base_url || 'https://api.deepseek.com';
     const model = config.model || 'deepseek-v4-flash';
+
+    // H-2：对话出站前校验 baseUrl 不指向内网/保留地址
+    try {
+      await assertAiBaseUrl(baseUrl);
+    } catch (e) {
+      return res.status(400).json({ error: e.message });
+    }
 
     // 构建系统提示词
     const systemPrompt = `你是一个专业的邮件写作助手，具备自主思考和规划能力。用户会告诉你他们想写什么邮件，你需要像一个智能agent一样思考、分析、然后行动。用户可能会上传图片或文件作为参考。
@@ -1199,6 +1227,14 @@ router.post('/extract-memory', async (req, res) => {
     const apiKey = decrypt(config.api_key_encrypted, config.encryption_iv);
     const baseUrl = config.api_base_url || 'https://api.deepseek.com';
     const model = config.model || 'deepseek-v4-flash';
+
+    // H-2：出站前校验 baseUrl 不指向内网/保留地址
+    try {
+      await assertAiBaseUrl(baseUrl);
+    } catch (e) {
+      sendSSE('done', { added: [], updated: [], error: e.message });
+      return res.end();
+    }
 
     // 查询用户已有的自动学习笔记列表（供 AI 去重判断）
     // 只含 source='auto'：自动记忆只允许合并进自动笔记，防止覆盖用户手写的知识库笔记

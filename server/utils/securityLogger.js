@@ -52,17 +52,18 @@ class SecurityLogger {
 
   /**
    * 获取客户端真实IP（考虑反向代理）
+   * L-1：与 rateLimit.getClientIp 保持一致 —— 优先使用 req.ip
+   * （Express trust proxy 已正确解析代理链），防止伪造 X-Forwarded-For
+   * 污染安全日志与 IP 封禁/爆破检测联动
    */
   static getClientIp(req) {
-    const forwarded = req.headers['x-forwarded-for'];
-    if (forwarded) {
-      return forwarded.split(',')[0].trim();
+    const ip = (req && req.ip) ||
+               (req && req.connection && req.connection.remoteAddress) ||
+               null;
+    if (ip && String(ip).startsWith('::ffff:')) {
+      return String(ip).substring(7);
     }
-    const realIp = req.headers['x-real-ip'];
-    if (realIp) {
-      return realIp.trim();
-    }
-    return req.ip || (req.connection && req.connection.remoteAddress) || null;
+    return ip;
   }
 
   /**

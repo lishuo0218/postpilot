@@ -3,7 +3,9 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const axios = require('axios');
 const { pool } = require('../config/database');
-const { authMiddleware, validateUserStatus, invalidateOidcSid } = require('../middleware/auth');
+const { authMiddleware, validateUserStatus, invalidateOidcSid, oidcSidRevoked } = require('../middleware/auth');
+const { SecurityLogger, SecurityEvents } = require('../utils/securityLogger');
+const { verifyToken } = require('../utils/jwtUtils');
 
 const router = express.Router();
 
@@ -13,7 +15,9 @@ const SSO_API_KEY = process.env.SSO_API_KEY;
 // 单用户模式（见 .env SINGLE_USER_ID）：本系统仅一人使用
 const SINGLE_USER_ID = parseInt(process.env.SINGLE_USER_ID || '1', 10);
 
-const isProduction = process.env.NODE_ENV === 'production';
+// 生产判定采用 fail-secure：默认按生产环境处理（Secure Cookie + 强制 CSP），
+// 仅显式声明 NODE_ENV=development 时才降级，避免环境变量缺失导致防护静默关闭
+const isProduction = process.env.NODE_ENV !== 'development';
 
 const cookieOptions = {
   httpOnly: true,
@@ -113,6 +117,7 @@ router.get('/oidc/callback', async (req, res) => {
     // 认证中心显式拒绝（角色配置不通过等）
     if (!code && req.query.error) {
       console.error('OIDC 授权被拒绝:', req.query.error, req.query.error_description || '');
+      SecurityLogger.log({ userId: null, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: req.query.error }, success: false }).catch(function () {});
       return sendOidcError(res, 403, '访问被拒绝', req.query.error_description || '您没有访问该系统的权限');
     }
     if (!code) {
@@ -122,6 +127,7 @@ router.get('/oidc/callback', async (req, res) => {
     // state 强校验防 CSRF（与旧 SSO 同策略：固定错误页不重定向）
     if (!savedState || state !== savedState) {
       console.error('OIDC state验证失败：cookie缺失或state不匹配');
+      SecurityLogger.log({ userId: null, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'state_mismatch' }, success: false }).catch(function () {});
       return sendOidcError(res, 400, '登录状态校验失败', '登录会话已过期或异常，请重新发起登录');
     }
 
@@ -149,6 +155,7 @@ router.get('/oidc/callback', async (req, res) => {
 
     if (tokenRes.status !== 200 || !tokenRes.data || !tokenRes.data.id_token) {
       console.error('OIDC token响应异常:', tokenRes.status, JSON.stringify(tokenRes.data || {}));
+      SecurityLogger.log({ userId: null, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'token_exchange_failed', status: tokenRes.status }, success: false }).catch(function () {});
       return sendOidcError(res, 502, '认证服务异常', '令牌交换失败，请稍后重试');
     }
 
@@ -172,6 +179,7 @@ router.get('/oidc/callback', async (req, res) => {
     } catch (verifyErr) {
       res.clearCookie('oidc_nonce', { path: '/' });
       console.error('OIDC id_token验证失败:', verifyErr.message);
+      SecurityLogger.log({ userId: null, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'id_token_verify_failed' }, success: false }).catch(function () {});
       const isNonceErr = verifyErr.message && verifyErr.message.indexOf('nonce') !== -1;
       if (!isNonceErr) {
         return sendOidcError(res, 502, '认证服务异常', '身份凭证验证失败，请重新登录');
@@ -182,6 +190,7 @@ router.get('/oidc/callback', async (req, res) => {
     // 单用户模式：仅允许管理员本人完成登录（与旧 SSO 同校验，id 为认证中心用户 id）
     if (parseInt(claims.sub, 10) !== SINGLE_USER_ID) {
       console.error('OIDC 单用户校验拒绝: sub=' + claims.sub);
+      SecurityLogger.log({ userId: parseInt(claims.sub, 10) || null, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'single_user_rejected', sub: claims.sub }, success: false }).catch(function () {});
       return sendOidcError(res, 403, '无权访问',
         '邮局系统仅限管理员单人使用，当前账号（' + (claims.preferred_username || ('id=' + claims.sub)) + '）不在允许范围内。');
     }
@@ -213,6 +222,7 @@ router.get('/oidc/callback', async (req, res) => {
     res.cookie('refresh_token', refreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
 
     console.log('OIDC 登录成功: ' + ssoUser.username + ' (id=' + ssoUser.id + ' role=' + ssoUser.role + ')');
+    SecurityLogger.log({ userId: ssoUser.id, eventType: SecurityEvents.LOGIN_SUCCESS, req, details: { method: 'oidc', username: ssoUser.username, role: ssoUser.role } }).catch(function () {});
     res.redirect('/');
   } catch (err) {
     console.error('OIDC回调失败:', err.message);
@@ -264,6 +274,7 @@ router.post('/oidc/backchannel-logout', async (req, res) => {
         await pool.query('DELETE FROM oidc_revoked_sids WHERE expires_at < NOW()');
         invalidateOidcSid(sid); // 清除撤销检查缓存，立即生效
         console.log('BCL: 已撤销会话 sid=' + sid + ' sub=' + (claims.sub || ''));
+        SecurityLogger.log({ userId: parseInt(claims.sub, 10) || null, eventType: 'oidc_bcl_logout', req, details: { sid: sid } }).catch(function () {});
       } catch (dbErr) {
         console.error('BCL sid 撤销写入失败:', dbErr.message);
       }
@@ -371,17 +382,28 @@ router.post('/refresh', async (req, res) => {
       return res.status(401).json({ error: '无刷新令牌，请重新登录', code: 'NO_REFRESH_TOKEN' });
     }
 
-    let decoded;
-    try {
-      decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
-    } catch (err) {
+    // M-2：统一走 jwtUtils.verifyToken（issuer 白名单 + 跨系统断言），
+    // 防止共享 JWT_SECRET 的其他系统签发的 token 直接换取本站会话
+    const verifyResult = verifyToken(refreshToken);
+    if (!verifyResult.valid) {
       res.clearCookie('token', { path: '/' });
       res.clearCookie('refresh_token', { path: '/' });
+      SecurityLogger.log({ userId: null, eventType: SecurityEvents.TOKEN_REFRESH_FAILED, req, details: { reason: verifyResult.error || 'verify_failed' }, success: false }).catch(function () {});
       return res.status(401).json({ error: '刷新令牌无效，请重新登录', code: 'REFRESH_TOKEN_INVALID' });
     }
+    const decoded = verifyResult.decoded;
 
     if (decoded.type !== 'refresh') {
       return res.status(401).json({ error: '无效的令牌类型', code: 'INVALID_TOKEN_TYPE' });
+    }
+
+    // M-1：Back-Channel Logout 撤销检查 —— sid 已被认证中心登出广播撤销时，
+    // refresh 链路同步失效，避免撤销后的会话凭 refresh_token 续签最长 7 天
+    if (decoded.sid && await oidcSidRevoked(decoded.sid)) {
+      res.clearCookie('token', { path: '/' });
+      res.clearCookie('refresh_token', { path: '/' });
+      SecurityLogger.log({ userId: decoded.id, eventType: SecurityEvents.TOKEN_REFRESH_FAILED, req, details: { reason: 'sid_revoked' }, success: false }).catch(function () {});
+      return res.status(401).json({ error: '登录会话已注销，请重新登录', code: 'TOKEN_REVOKED' });
     }
 
     // 单用户模式：拒绝其他用户的刷新令牌
@@ -424,6 +446,7 @@ router.post('/refresh', async (req, res) => {
     res.cookie('token', newAccessToken, { ...cookieOptions, maxAge: 24 * 60 * 60 * 1000 });
     res.cookie('refresh_token', newRefreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
 
+    SecurityLogger.log({ userId: decoded.id, eventType: SecurityEvents.TOKEN_REFRESH, req, details: { username: decoded.username } }).catch(function () {});
     res.json({ message: '令牌已刷新' });
   } catch (err) {
     console.error('刷新令牌失败:', err);
@@ -445,8 +468,17 @@ router.get('/check', async (req, res) => {
 
     if (token) {
       try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        // M-2：统一走 verifyToken（issuer 白名单），防止跨系统 token 冒充本站会话
+        const accessVerify = verifyToken(token);
+        if (!accessVerify.valid) throw new Error(accessVerify.error || 'TOKEN_INVALID');
+        const decoded = accessVerify.decoded;
         if (decoded.type === 'access') {
+          // M-1：BCL 撤销检查
+          if (decoded.sid && await oidcSidRevoked(decoded.sid)) {
+            res.clearCookie('token', { path: '/' });
+            res.clearCookie('refresh_token', { path: '/' });
+            return res.json({ hasAdmin, isLoggedIn: false, user: null });
+          }
           // 向认证服务校验用户状态
           const status = await validateUserStatus(decoded.id, decoded.username);
           if (!status.valid) {
@@ -463,8 +495,17 @@ router.get('/check', async (req, res) => {
         const refreshToken = req.cookies.refresh_token;
         if (refreshToken) {
           try {
-            const refreshDecoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
+            // M-2：refresh 验签同样走 issuer 白名单
+            const refreshVerify = verifyToken(refreshToken);
+            if (!refreshVerify.valid) throw new Error(refreshVerify.error || 'REFRESH_INVALID');
+            const refreshDecoded = refreshVerify.decoded;
             if (refreshDecoded.type === 'refresh') {
+              // M-1：refresh 兜底签发前同样校验 sid 撤销
+              if (refreshDecoded.sid && await oidcSidRevoked(refreshDecoded.sid)) {
+                res.clearCookie('token', { path: '/' });
+                res.clearCookie('refresh_token', { path: '/' });
+                return res.json({ hasAdmin, isLoggedIn: false, user: null });
+              }
               // 先校验认证服务用户状态
               const status = await validateUserStatus(refreshDecoded.id, refreshDecoded.username);
               if (!status.valid) {

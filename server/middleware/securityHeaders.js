@@ -101,8 +101,9 @@ function securityHeadersMiddleware(req, res, next) {
   }
   var cspHeader = cspParts.join('; ');
 
-  // 仅在生产环境强制CSP，开发环境使用report-only模式
-  if (process.env.NODE_ENV === 'production') {
+  // fail-secure：默认强制 CSP，仅显式声明 NODE_ENV=development 时才降级为 Report-Only，
+  // 避免环境变量缺失导致 XSS 防护静默失效
+  if (process.env.NODE_ENV !== 'development') {
     res.setHeader('Content-Security-Policy', cspHeader);
   } else {
     res.setHeader('Content-Security-Policy-Report-Only', cspHeader);

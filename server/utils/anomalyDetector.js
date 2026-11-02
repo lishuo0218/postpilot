@@ -48,14 +48,16 @@ function getDeviceFingerprint(req) {
 
 /**
  * 从请求中提取 IP
+ * L-1：与 rateLimit/securityLogger 一致 —— 优先使用 req.ip（trust proxy 已解析），
+ * 防止伪造 X-Forwarded-For 污染登录历史与异地检测
  */
 function getIp(req) {
   if (!req) return null;
-  const forwarded = req.headers['x-forwarded-for'];
-  if (forwarded) return forwarded.split(',')[0].trim();
-  const realIp = req.headers['x-real-ip'];
-  if (realIp) return realIp.trim();
-  return req.ip || (req.connection && req.connection.remoteAddress) || null;
+  let ip = req.ip || (req.connection && req.connection.remoteAddress) || null;
+  if (ip && String(ip).startsWith('::ffff:')) {
+    ip = String(ip).substring(7);
+  }
+  return ip;
 }
 
 /**

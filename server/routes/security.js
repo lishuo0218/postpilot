@@ -9,6 +9,16 @@ const router = express.Router();
 
 router.use(authMiddleware);
 
+// 单用户模式：黑名单属全局管理面，多用户下仅管理员可操作（M-3）
+const SINGLE_USER_ID = parseInt(process.env.SINGLE_USER_ID || '1', 10);
+
+function requireAdmin(req, res, next) {
+  if (req.user && (req.user.id === SINGLE_USER_ID || req.user.role === 'admin')) {
+    return next();
+  }
+  return res.status(403).json({ error: '需要管理员权限', code: 'FORBIDDEN' });
+}
+
 /**
  * 查询安全日志
  */
@@ -118,9 +128,9 @@ router.post('/alerts/read-all', async (req, res) => {
 // ====== IP黑名单管理 ======
 
 /**
- * 查询IP黑名单
+ * 查询IP黑名单（仅管理员）
  */
-router.get('/blacklist', async (req, res) => {
+router.get('/blacklist', requireAdmin, async (req, res) => {
   try {
     const [rows] = await pool.query(
       'SELECT id, ip_address, reason, created_at, expires_at FROM ip_blacklist ORDER BY created_at DESC LIMIT 200'
@@ -133,9 +143,9 @@ router.get('/blacklist', async (req, res) => {
 });
 
 /**
- * 添加IP到黑名单
+ * 添加IP到黑名单（仅管理员）
  */
-router.post('/blacklist', async (req, res) => {
+router.post('/blacklist', requireAdmin, async (req, res) => {
   try {
     var ip = String(req.body.ip || '').trim();
     var reason = String(req.body.reason || '').trim();
@@ -163,9 +173,9 @@ router.post('/blacklist', async (req, res) => {
 });
 
 /**
- * 从黑名单中移除IP
+ * 从黑名单中移除IP（仅管理员）
  */
-router.delete('/blacklist/:ip', async (req, res) => {
+router.delete('/blacklist/:ip', requireAdmin, async (req, res) => {
   try {
     var ip = decodeURIComponent(req.params.ip || '').trim();
     await removeFromBlacklist(ip);

@@ -1,7 +1,10 @@
 const { WebSocketServer } = require('ws');
-const jwt = require('jsonwebtoken');
 const cookie = require('cookie');
 const { pool } = require('../config/database');
+const { verifyToken } = require('../utils/jwtUtils');
+
+// 单用户模式：非 SINGLE_USER_ID 的连接一律拒绝（与 Cookie/Bearer 认证语义一致）
+const SINGLE_USER_ID = parseInt(process.env.SINGLE_USER_ID || '1', 10);
 
 // userId -> Set<WebSocket>
 const userSockets = new Map();
@@ -36,10 +39,19 @@ function initWebSocket(server) {
       var cookies = req.headers.cookie ? cookie.parse(req.headers.cookie) : {};
       var token = cookies.token;
       if (token) {
-        var decoded = jwt.verify(token, process.env.JWT_SECRET);
+        // M-2：统一走 jwtUtils.verifyToken（issuer 白名单 + 跨系统断言），
+        // 防止共享 JWT_SECRET 的其他系统签发的 token 直接通过 WS 握手
+        var verifyResult = verifyToken(token);
+        if (!verifyResult.valid) throw new Error(verifyResult.error || 'invalid token');
+        var decoded = verifyResult.decoded;
         // 验证token类型必须是access
         if (decoded.type !== 'access') {
           ws.close(4003, '无效的令牌类型');
+          return;
+        }
+        // 单用户模式：拒绝其他用户的连接
+        if (decoded.id !== SINGLE_USER_ID) {
+          ws.close(4003, '无权访问');
           return;
         }
         userId = decoded.id;

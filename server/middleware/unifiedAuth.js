@@ -13,6 +13,7 @@ const { verifyToken } = require('../utils/jwtUtils');
 const { pool } = require('../config/database');
 const axios = require('axios');
 const { hashToken, validateTokenUser } = require('./apiToken');
+const { SecurityLogger } = require('../utils/securityLogger');
 
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'https://auth.ubte.cn';
 const SSO_API_KEY = process.env.SSO_API_KEY;
@@ -136,8 +137,17 @@ function unifiedAuth(options = {}) {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.substring(7);
       const result = verifyToken(token);
-      
+
       if (result.valid) {
+        // M-5：refresh token 不得作为 Bearer 调用 API，
+        // 防止 7 天长效令牌泄露后获得与 15 分钟 access token 同等的完整 API 能力
+        if (result.decoded.type === 'refresh') {
+          return res.status(401).json({
+            error: '刷新令牌不能用于API调用',
+            code: 'REFRESH_TOKEN_NOT_ALLOWED'
+          });
+        }
+
         // 单用户模式：拒绝其他用户（含跨系统签发的非管理员 Token）
         if (result.decoded.id !== SINGLE_USER_ID) {
           return res.status(403).json({
@@ -185,6 +195,15 @@ function unifiedAuth(options = {}) {
         }
         
         return next();
+      } else {
+        // H-1：Bearer 验签失败记录安全事件（供 /api/security/logs 审计与爆破检测）
+        SecurityLogger.log({
+          userId: null,
+          eventType: 'api_auth_failed',
+          req,
+          details: { method: 'jwt_bearer', reason: result.error || 'verify_failed' },
+          success: false
+        }).catch(function () {});
       }
     }
     
@@ -200,6 +219,14 @@ function unifiedAuth(options = {}) {
         };
         return next();
       }
+      // H-1：API Token 校验失败记录安全事件
+      SecurityLogger.log({
+        userId: null,
+        eventType: 'api_auth_failed',
+        req,
+        details: { method: 'api_token', reason: result.code || 'invalid' },
+        success: false
+      }).catch(function () {});
       return res.status(401).json({
         error: result.error,
         code: result.code
