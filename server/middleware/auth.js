@@ -32,40 +32,17 @@ async function oidcSidRevoked(sid) {
 function invalidateOidcSid(sid) {
   if (sid) sidRevokedCache.delete(sid);
 }
-const userStatusCache = new Map(); // userId -> { valid, expiresAt, reason }
-const CACHE_TTL = 30 * 1000; // 30秒缓存
-
-// 定期清理过期缓存（每5分钟）
-setInterval(function () {
-  const now = Date.now();
-  for (const [key, data] of userStatusCache) {
-    if (data.expiresAt < now) {
-      userStatusCache.delete(key);
-    }
-  }
-}, 5 * 60 * 1000);
 
 /**
- * 校验用户状态（带缓存）
+ * 校验用户状态
  * 多用户白名单判定：仅 allowed_users 中 status=approved 的用户有效，
- * 账户可用性由认证中心 OIDC 登录环节（角色配置/会话）前置保证
+ * 缓存与失效统一收敛在 utils/userAccess（审批/拉黑后 invalidateUserAccess 立即生效），
+ * 此处不再叠加二级缓存，避免审批变更延迟生效
  * @param {number} userId
  * @returns {Promise<{ valid: boolean, reason?: string }>}
  */
 async function validateUserStatus(userId, username) {
-  const cacheKey = 'u:' + username;
-  const now = Date.now();
-  const cached = userStatusCache.get(cacheKey);
-  if (cached && cached.expiresAt > now) {
-    return { valid: cached.valid, reason: cached.reason };
-  }
-
   const valid = await isUserAllowed(userId);
-  userStatusCache.set(cacheKey, {
-    valid: valid,
-    reason: valid ? undefined : 'user_not_allowed',
-    expiresAt: Date.now() + CACHE_TTL
-  });
   return { valid: valid, reason: valid ? undefined : 'user_not_allowed' };
 }
 

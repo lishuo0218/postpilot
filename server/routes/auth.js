@@ -607,8 +607,9 @@ router.post('/allowed-users/:id/approve', authMiddleware, requireAdmin, async (r
       return res.status(400).json({ success: false, error: '无效的用户ID' });
     }
     await pool.query(
-      "UPDATE allowed_users SET status = 'approved', approved_by = ? WHERE user_id = ?",
-      [req.user.id, id]
+      `INSERT INTO allowed_users (user_id, status, approved_by) VALUES (?, 'approved', ?)
+       ON DUPLICATE KEY UPDATE status = 'approved', approved_by = VALUES(approved_by)`,
+      [id, req.user.id]
     );
     invalidateUserAccess(id);
     SecurityLogger.log({ userId: id, eventType: 'user_access_changed', req, details: { action: 'approve', by: req.user.id }, success: true }).catch(function () {});
