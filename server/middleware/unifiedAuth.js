@@ -18,9 +18,8 @@ const { SecurityLogger } = require('../utils/securityLogger');
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'https://auth.ubte.cn';
 const SSO_API_KEY = process.env.SSO_API_KEY;
 
-// 单用户模式（见 .env SINGLE_USER_ID）：本系统仅一人使用。
-// JWT Bearer 与 X-API-Token 通道均只放行该用户；mTLS 证书映射本就固定为该用户。
-const SINGLE_USER_ID = parseInt(process.env.SINGLE_USER_ID || '1', 10);
+// 多用户模式（白名单审批制）：准入判定统一收敛在 utils/userAccess.js（apiToken.validateTokenUser 代理），
+// 各认证通道仅放行 allowed_users 中 status=approved 的用户；mTLS 证书映射本就固定为管理员
 
 /**
  * 安全获取客户端证书（仅 TLS 连接可用）
@@ -56,11 +55,6 @@ async function validateApiToken(token) {
   }
 
   const apiToken = rows[0];
-
-  // 单用户模式：仅接受唯一用户名下的 API Token
-  if (apiToken.user_id !== SINGLE_USER_ID) {
-    return { error: '本系统仅限管理员单人使用', code: 'TOKEN_USER_NOT_ALLOWED' };
-  }
 
   // 检查是否过期（存量无过期时间的旧 Token 不受影响）
   if (apiToken.expires_at && new Date(apiToken.expires_at) < new Date()) {
@@ -148,17 +142,12 @@ function unifiedAuth(options = {}) {
           });
         }
 
-        // 单用户模式：拒绝其他用户（含跨系统签发的非管理员 Token）
-        if (result.decoded.id !== SINGLE_USER_ID) {
-          return res.status(403).json({
-            error: '本系统仅限管理员单人使用',
-            code: 'USER_NOT_ALLOWED'
-          });
-        }
+        // 多用户白名单：准入校验由下方 validateTokenUser（utils/userAccess 代理）统一完成，
+        // 非 approved 用户（待审批/被拉黑/未登记）一律 401，与 Web 端 auth.js 语义一致
 
-        // 校验用户在认证中心的会话/状态（审计 H-2 收敛）：账户被禁用/锁定
-        // 或 IdP 会话已撤销时，API 通道同步失效，与 Web 端 auth.js 语义一致。
-        // 复用 apiToken 的 validateTokenUser（60s 缓存、只缓存有效结果、fail-closed）
+        // 校验用户在白名单中的状态（审计 H-2 收敛）：账户被禁用/锁定
+        // 或 IdP 会话已撤销时，API 通道同步失效。
+        // 复用 apiToken 的 validateTokenUser（30s 缓存、fail-closed）
         const userValid = await validateTokenUser(result.decoded.id);
         if (!userValid) {
           return res.status(401).json({

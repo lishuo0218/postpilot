@@ -24,6 +24,7 @@ import HolidaysPage from './pages/Holidays';
 import SettingsPage from './pages/Settings';
 import KnowledgePage from './pages/Knowledge';
 import ApiTokensPage from './pages/ApiTokens';
+import UsersPage from './pages/Users';
 import EmailViewPage from './pages/EmailView';
 import FullMessagePage from './pages/FullMessage';
 
@@ -68,6 +69,7 @@ export default function App() {
             <Route path="smtp" element={<Navigate to="/settings" replace />} />
             <Route path="knowledge" element={<KnowledgePage />} />
             <Route path="api-tokens" element={<ApiTokensPage />} />
+            <Route path="users" element={<UsersPage />} />
             <Route path="email-view" element={<EmailViewPage />} />
             {/* 兼容旧版 /email-view.html 链接，保留 query 参数 */}
             <Route path="email-view.html" element={<LegacyRedirect to="/email-view" />} />

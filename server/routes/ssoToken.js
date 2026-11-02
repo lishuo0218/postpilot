@@ -44,6 +44,8 @@ router.post('/token', unifiedAuth({ requireAuth: true, allowService: true }), as
       email: user.email,
       role: user.role,
       type: 'access',
+      // 透传 OP 会话 sid（JWT 通道携带，mTLS 通道无）：保证 Back-Channel Logout 撤销链路覆盖外部签发的 token
+      sid: user.sid,
       // 标记来源系统
       sourceSystem: user.authMethod === 'mtls' ? user.certCn : user.tokenSystem || 'unknown'
     };

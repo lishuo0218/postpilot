@@ -1,9 +1,9 @@
 const jwt = require('jsonwebtoken');
 const { pool } = require('../config/database');
+const { isUserAllowed } = require('../utils/userAccess');
 
-// 单用户模式（见 .env SINGLE_USER_ID）：本系统仅一人使用，
-// 非 SINGLE_USER_ID 的账户一律拒绝（Cookie 认证总闸）
-const SINGLE_USER_ID = parseInt(process.env.SINGLE_USER_ID || '1', 10);
+// 多用户模式（白名单审批制）：准入判定统一收敛在 utils/userAccess.js，
+// 仅 allowed_users 中 status=approved 的用户可通过本总闸；拉黑/移除后 30s 内全通道生效
 
 // ====== OIDC Back-Channel Logout 会话撤销检查 ======
 // 认证中心登出广播（logout_token 验签后）按 OP 会话 sid 写入 oidc_revoked_sids 表；
@@ -47,7 +47,7 @@ setInterval(function () {
 
 /**
  * 校验用户状态（带缓存）
- * 旧 SSO /api/sso/validate 已随统一认证硬下线移除：本地 JWT 验签 + 单用户判定即有效，
+ * 多用户白名单判定：仅 allowed_users 中 status=approved 的用户有效，
  * 账户可用性由认证中心 OIDC 登录环节（角色配置/会话）前置保证
  * @param {number} userId
  * @returns {Promise<{ valid: boolean, reason?: string }>}
@@ -60,7 +60,7 @@ async function validateUserStatus(userId, username) {
     return { valid: cached.valid, reason: cached.reason };
   }
 
-  const valid = parseInt(userId, 10) === SINGLE_USER_ID;
+  const valid = await isUserAllowed(userId);
   userStatusCache.set(cacheKey, {
     valid: valid,
     reason: valid ? undefined : 'user_not_allowed',
@@ -93,12 +93,8 @@ async function authMiddleware(req, res, next) {
       return res.status(401).json({ error: '登录会话已注销，请重新登录', code: 'TOKEN_REVOKED' });
     }
 
-    // 单用户模式：仅允许唯一用户通过
-    if (decoded.id !== SINGLE_USER_ID) {
-      res.clearCookie('token', { path: '/' });
-      res.clearCookie('refresh_token', { path: '/' });
-      return res.status(401).json({ error: '本系统仅限管理员单人使用', code: 'USER_NOT_ALLOWED' });
-    }
+    // 多用户白名单准入由下方 validateUserStatus（utils/userAccess）统一判定：
+    // 仅 allowed_users 中 status=approved 的用户放行，拉黑/移除/未登记一律 401
 
     // 向认证服务校验用户状态（带30秒缓存），替代本地users表查询
     const status = await validateUserStatus(decoded.id, decoded.username);
@@ -109,10 +105,12 @@ async function authMiddleware(req, res, next) {
         error: status.reason === 'account_disabled' ? '账户已被禁用' :
                status.reason === 'session_invalid' ? '会话已失效，请重新登录' :
                status.reason === 'account_locked' ? '账户已被锁定' :
+               status.reason === 'user_not_allowed' ? '当前账号未获得本系统访问权限（待审批或已被限制），请联系管理员' :
                '认证服务不可用，请稍后重试',
         code: status.reason === 'account_disabled' ? 'ACCOUNT_DISABLED' :
               status.reason === 'session_invalid' ? 'SESSION_INVALID' :
               status.reason === 'account_locked' ? 'ACCOUNT_LOCKED' :
+              status.reason === 'user_not_allowed' ? 'USER_NOT_ALLOWED' :
               'AUTH_SERVICE_UNAVAILABLE'
       });
     }
@@ -139,7 +137,9 @@ function optionalAuth(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    if (decoded.type === 'access' && decoded.id === SINGLE_USER_ID) {
+    // 多用户模式：白名单准入由后续业务校验（validateUserStatus/isUserAllowed）判定，
+    // 此处仅验证 JWT 类型，验证通过即挂载 req.user
+    if (decoded.type === 'access') {
       req.user = decoded;
     }
   } catch (err) {

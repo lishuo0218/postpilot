@@ -15,6 +15,7 @@ import { NavLink } from 'react-router-dom';
 import { Icon } from './Icon';
 import { useToast } from './Toast';
 import { logout } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { navItems, externalLinks } from '../lib/navigation';
 import styles from './Sidebar.module.css';
 
@@ -35,6 +36,10 @@ export function Sidebar({
   inboxBadge = 0,
 }) {
   const toast = useToast();
+  const { user } = useAuth();
+  // 用户管理仅管理员（user_id=1）可见，与后端 requireAdmin 判定一致
+  const isAdmin = parseInt(user?.id, 10) === 1;
+  const visibleNavItems = navItems.filter((item) => !item.adminOnly || isAdmin);
   const [theme, setTheme] = useState(getInitialTheme);
 
   // 应用主题到 <html data-theme>
@@ -81,7 +86,7 @@ export function Sidebar({
 
       {/* 导航区 */}
       <nav className={styles.nav}>
-        {navItems.map((item) => (
+        {visibleNavItems.map((item) => (
           <NavLink
             key={item.path}
             to={item.path}

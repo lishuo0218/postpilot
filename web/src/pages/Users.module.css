@@ -1,0 +1,173 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-bottom: 64px;
+}
+
+.loadingState {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 80px 0;
+}
+
+/* ---------- 头部操作区 ---------- */
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.pendingCount {
+  font-size: var(--fs-xs);
+  color: var(--warning);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---------- 用户表格 ---------- */
+.table {
+  display: flex;
+  flex-direction: column;
+  background: var(--glass-strong);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  overflow: hidden;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(160px, 1fr) 90px minmax(140px, 0.9fr) minmax(150px, 0.8fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-light);
+  transition: background var(--transition-base);
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
+.row:not(.headRow):hover {
+  background: var(--bg-hover);
+}
+
+.headRow {
+  padding: 10px 20px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-tertiary);
+  background: var(--bg-subtle);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- 单元格 ---------- */
+.userCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.userName {
+  font-weight: 600;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.userMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.emailCell {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.timeCell {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- 操作列 ---------- */
+.actionsCol {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.selfHint {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.removeBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--danger);
+  cursor: pointer;
+  transition: background var(--transition-base);
+}
+
+.removeBtn:hover {
+  background: var(--danger-subtle, rgba(239, 68, 68, 0.1));
+}
+
+/* ---------- 窄屏适配 ---------- */
+@media (max-width: 860px) {
+  .row {
+    grid-template-columns: 1fr auto;
+    grid-auto-flow: row;
+    row-gap: var(--space-2);
+  }
+
+  .headRow {
+    display: none;
+  }
+
+  .emailCell::before {
+    content: '邮箱：';
+    color: var(--text-tertiary);
+  }
+
+  .timeCell::before {
+    content: '更新：';
+    color: var(--text-tertiary);
+  }
+
+  .actionsCol {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}

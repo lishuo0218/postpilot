@@ -1,34 +1,13 @@
 const crypto = require('crypto');
-
-// Token 所属用户状态缓存（userId -> { valid, expiresAt }），避免每次服务间调用都打认证中心
-const tokenUserStatusCache = new Map();
-const TOKEN_USER_CACHE_TTL = 60 * 1000; // 1分钟
-
-setInterval(function () {
-  const now = Date.now();
-  for (const [key, data] of tokenUserStatusCache) {
-    if (data.expiresAt < now) {
-      tokenUserStatusCache.delete(key);
-    }
-  }
-}, 5 * 60 * 1000);
+const { isUserAllowed } = require('../utils/userAccess');
 
 /**
  * 校验 Token 所属用户状态（M-5 语义保留）
- * 旧 SSO /api/sso/validate 已随统一认证硬下线移除：本地 JWT 验签 + 单用户判定即有效，
- * 用户可用性由认证中心 OIDC 登录环节（角色配置/会话）前置保证
+ * 多用户白名单准入：仅 allowed_users 中 status=approved 的用户 Token 有效
+ * （userAccess 内置 30s 缓存，审批/拉黑后 invalidateUserAccess 立即生效）
  */
 async function validateTokenUser(userId) {
-  const cached = tokenUserStatusCache.get(userId);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.valid;
-  }
-  const singleUserId = parseInt(process.env.SINGLE_USER_ID || '1', 10);
-  const valid = parseInt(userId, 10) === singleUserId;
-  if (valid) {
-    tokenUserStatusCache.set(userId, { valid: true, expiresAt: Date.now() + TOKEN_USER_CACHE_TTL });
-  }
-  return valid;
+  return isUserAllowed(userId);
 }
 
 /**

@@ -721,6 +721,30 @@ async function initDatabase() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
 
+    // ====== 多用户白名单表（审批制准入）======
+    // 本地 users 表已随单用户化删除；多用户模式下身份全部来自认证中心 OIDC，
+    // 登录时按 sub（认证中心用户ID）在本表三态校验：pending 等待审批 / approved 放行 / blocked 拒绝。
+    // 拉黑/移除仅禁登录，业务数据保留（可随时恢复）。
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS allowed_users (
+        user_id INT PRIMARY KEY COMMENT '认证中心用户ID(OIDC sub)',
+        username VARCHAR(64) DEFAULT NULL,
+        nickname VARCHAR(128) DEFAULT NULL,
+        email VARCHAR(255) DEFAULT NULL,
+        status ENUM('pending','approved','blocked') NOT NULL DEFAULT 'pending',
+        approved_by INT DEFAULT NULL COMMENT '审批人user_id',
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_status (status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    // 预置管理员（user 1，存量数据归属者）为已批准
+    await connection.query(`
+      INSERT IGNORE INTO allowed_users (user_id, status, approved_by)
+      VALUES (1, 'approved', 1)
+    `);
+
     console.log('数据库表初始化完成');
   } finally {
     connection.release();

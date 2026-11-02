@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const axios = require('axios');
 const { pool } = require('../config/database');
 const { authMiddleware, validateUserStatus, invalidateOidcSid, oidcSidRevoked } = require('../middleware/auth');
+const { getUserAccessStatus, ensureWhitelistEntry, invalidateUserAccess } = require('../utils/userAccess');
 const { SecurityLogger, SecurityEvents } = require('../utils/securityLogger');
 const { verifyToken } = require('../utils/jwtUtils');
 
@@ -12,8 +13,9 @@ const router = express.Router();
 const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'https://auth.ubte.cn';
 const SSO_API_KEY = process.env.SSO_API_KEY;
 
-// 单用户模式（见 .env SINGLE_USER_ID）：本系统仅一人使用
-const SINGLE_USER_ID = parseInt(process.env.SINGLE_USER_ID || '1', 10);
+// 多用户模式（白名单审批制）：登录准入见下方 OIDC 回调三态判定；
+// 白名单管理接口仅限管理员（固定 user_id=1）
+const ADMIN_USER_ID = 1;
 
 // 生产判定采用 fail-secure：默认按生产环境处理（Secure Cookie + 强制 CSP），
 // 仅显式声明 NODE_ENV=development 时才降级，避免环境变量缺失导致防护静默关闭
@@ -70,6 +72,27 @@ function sendOidcError(res, status, title, message) {
     <body><div class="card"><h1>${status}</h1><h2>${title}</h2>
     <p>${message}</p>
     <p><a href="${AUTH_SERVICE_URL}/index.html">返回首页</a></p></div></body></html>
+  `);
+}
+
+// 等待审批页：自动轮询（meta refresh 重新走 OIDC 静默登录 → 回调复查白名单状态），
+// 管理员批准后下一轮轮询即自动进入系统；不使用内联脚本，规避 CSP nonce 要求
+function sendPendingPage(res, displayName) {
+  res.status(403).send(`
+    <!DOCTYPE html>
+    <html><head><meta charset="utf-8">
+    <meta http-equiv="refresh" content="20;url=/api/auth/oidc/login">
+    <title>等待管理员审批</title>
+    <style>body{font-family:system-ui;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5;color:#333}
+    .card{text-align:center;padding:40px;background:#fff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);max-width:420px}
+    .icon{font-size:48px}h2{font-size:18px;margin:12px 0}
+    p{color:#666;font-size:14px;margin:8px 0}.meta{color:#999;font-size:12px;margin-top:16px}
+    .spin{display:inline-block;width:14px;height:14px;border:2px solid #ddd;border-top-color:#3498db;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:6px}
+    @keyframes s{to{transform:rotate(360deg)}}</style></head>
+    <body><div class="card"><div class="icon">&#9203;</div><h2>等待管理员审批</h2>
+    <p>账号 <b>${displayName}</b> 已提交访问申请，</p>
+    <p>请通知管理员在「用户管理」中批准后即可进入系统。</p>
+    <p class="meta"><span class="spin"></span>每 20 秒自动重试，批准后将自动进入</p></div></body></html>
   `);
 }
 
@@ -187,12 +210,28 @@ router.get('/oidc/callback', async (req, res) => {
       return sendOidcError(res, 400, '登录状态校验失败', '登录会话异常，请重新发起登录');
     }
 
-    // 单用户模式：仅允许管理员本人完成登录（与旧 SSO 同校验，id 为认证中心用户 id）
-    if (parseInt(claims.sub, 10) !== SINGLE_USER_ID) {
-      console.error('OIDC 单用户校验拒绝: sub=' + claims.sub);
-      SecurityLogger.log({ userId: parseInt(claims.sub, 10) || null, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'single_user_rejected', sub: claims.sub }, success: false }).catch(function () {});
-      return sendOidcError(res, 403, '无权访问',
-        '邮局系统仅限管理员单人使用，当前账号（' + (claims.preferred_username || ('id=' + claims.sub)) + '）不在允许范围内。');
+    // 多用户白名单（审批制）三态判定：
+    // approved → 正常登录；none/pending → 登记并展示等待审批页；blocked → 拒绝
+    const claimsSub = parseInt(claims.sub, 10);
+    let accessStatus = await getUserAccessStatus(claimsSub);
+    if (accessStatus === 'none') {
+      // 首次登录：落一条 pending 申请记录（管理员在「用户管理」中审批）
+      accessStatus = await ensureWhitelistEntry(claimsSub, {
+        username: claims.preferred_username,
+        nickname: claims.name || null,
+        email: claims.email || null
+      });
+    }
+    if (accessStatus === 'blocked') {
+      console.error('OIDC 登录被拒（已拉黑）: sub=' + claimsSub);
+      SecurityLogger.log({ userId: claimsSub, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'user_blocked', sub: claimsSub }, success: false }).catch(function () {});
+      return sendOidcError(res, 403, '访问被拒绝',
+        '当前账号已被管理员限制访问，如有疑问请联系管理员。');
+    }
+    if (accessStatus !== 'approved') {
+      console.log('OIDC 登录待审批: sub=' + claimsSub + ' username=' + (claims.preferred_username || ''));
+      SecurityLogger.log({ userId: claimsSub, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'pending_approval', sub: claimsSub }, success: false }).catch(function () {});
+      return sendPendingPage(res, claims.preferred_username || claims.name || ('id=' + claimsSub));
     }
 
     // 签发本地 JWT —— payload 与旧 SSO /sso/callback 完全一致，业务层零感知
@@ -406,12 +445,8 @@ router.post('/refresh', async (req, res) => {
       return res.status(401).json({ error: '登录会话已注销，请重新登录', code: 'TOKEN_REVOKED' });
     }
 
-    // 单用户模式：拒绝其他用户的刷新令牌
-    if (decoded.id !== SINGLE_USER_ID) {
-      res.clearCookie('token', { path: '/' });
-      res.clearCookie('refresh_token', { path: '/' });
-      return res.status(401).json({ error: '本系统仅限管理员单人使用', code: 'USER_NOT_ALLOWED' });
-    }
+    // 多用户白名单：准入由下方 validateUserStatus（utils/userAccess）统一判定，
+    // 非 approved 用户（待审批/被拉黑/未登记）的刷新令牌一并拒绝
 
     // 向认证服务校验用户状态，替代本地users表查询
     const status = await validateUserStatus(decoded.id, decoded.username);
@@ -430,8 +465,8 @@ router.post('/refresh', async (req, res) => {
     }
 
     // 审计 C-1 修复：role/nickname/email 优先取 refresh 载荷（新签发的 refresh 已补齐），
-    // 存量旧 refresh（无这些字段）回退 'admin' —— 单用户模式（SINGLE_USER_ID 校验）
-    // 保证能通过刷新的仅剩管理员本人，回退语义安全；7 天后旧 refresh 自然淘汰
+    // 存量旧 refresh（无这些字段）回退 'admin' —— 多用户白名单校验已前置保证
+    // 能通过刷新的均为 approved 用户，回退语义安全；7 天后旧 refresh 自然淘汰
     const newAccessToken = jwt.sign(
       { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'admin', type: 'access', sid: decoded.sid },
       process.env.JWT_SECRET,
@@ -537,6 +572,90 @@ router.get('/check', async (req, res) => {
   } catch (err) {
     console.error('检查状态失败:', err);
     res.status(500).json({ error: '检查状态失败' });
+  }
+});
+
+// ====== 多用户白名单管理（审批制，仅管理员 user_id=1）======
+// 审批权必须收敛在管理员，否则任意用户可自行批准，白名单形同虚设
+function requireAdmin(req, res, next) {
+  if (parseInt(req.user.id, 10) !== ADMIN_USER_ID) {
+    return res.status(403).json({ error: '仅管理员可执行此操作', code: 'ADMIN_ONLY' });
+  }
+  next();
+}
+
+// 白名单列表（含待审批），按状态优先级排列：pending → approved → blocked
+router.get('/allowed-users', authMiddleware, requireAdmin, async (req, res) => {
+  try {
+    const [rows] = await pool.query(
+      `SELECT user_id, username, nickname, email, status, approved_by, created_at, updated_at
+       FROM allowed_users
+       ORDER BY FIELD(status, 'pending', 'approved', 'blocked'), updated_at DESC`
+    );
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    console.error('获取白名单失败:', err);
+    res.status(500).json({ success: false, error: '获取白名单失败' });
+  }
+});
+
+// 批准用户
+router.post('/allowed-users/:id/approve', authMiddleware, requireAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) {
+      return res.status(400).json({ success: false, error: '无效的用户ID' });
+    }
+    await pool.query(
+      "UPDATE allowed_users SET status = 'approved', approved_by = ? WHERE user_id = ?",
+      [req.user.id, id]
+    );
+    invalidateUserAccess(id);
+    SecurityLogger.log({ userId: id, eventType: 'user_access_changed', req, details: { action: 'approve', by: req.user.id }, success: true }).catch(function () {});
+    res.json({ success: true });
+  } catch (err) {
+    console.error('批准用户失败:', err);
+    res.status(500).json({ success: false, error: '批准用户失败' });
+  }
+});
+
+// 拉黑用户（禁止登录，数据保留，可恢复）
+router.post('/allowed-users/:id/block', authMiddleware, requireAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) {
+      return res.status(400).json({ success: false, error: '无效的用户ID' });
+    }
+    if (id === ADMIN_USER_ID) {
+      return res.status(400).json({ success: false, error: '管理员账号不可拉黑' });
+    }
+    await pool.query("UPDATE allowed_users SET status = 'blocked', approved_by = ? WHERE user_id = ?", [req.user.id, id]);
+    invalidateUserAccess(id);
+    SecurityLogger.log({ userId: id, eventType: 'user_access_changed', req, details: { action: 'block', by: req.user.id }, success: true }).catch(function () {});
+    res.json({ success: true });
+  } catch (err) {
+    console.error('拉黑用户失败:', err);
+    res.status(500).json({ success: false, error: '拉黑用户失败' });
+  }
+});
+
+// 移出白名单（仅禁登录，该用户全部业务数据保留；重新登录会再次落入 pending）
+router.delete('/allowed-users/:id', authMiddleware, requireAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) {
+      return res.status(400).json({ success: false, error: '无效的用户ID' });
+    }
+    if (id === ADMIN_USER_ID) {
+      return res.status(400).json({ success: false, error: '管理员账号不可移除' });
+    }
+    await pool.query('DELETE FROM allowed_users WHERE user_id = ?', [id]);
+    invalidateUserAccess(id);
+    SecurityLogger.log({ userId: id, eventType: 'user_access_changed', req, details: { action: 'remove', by: req.user.id }, success: true }).catch(function () {});
+    res.json({ success: true });
+  } catch (err) {
+    console.error('移除用户失败:', err);
+    res.status(500).json({ success: false, error: '移除用户失败' });
   }
 });
 

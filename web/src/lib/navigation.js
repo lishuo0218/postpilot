@@ -16,6 +16,7 @@ export const navItems = [
   { path: '/settings', label: '系统配置', icon: 'settings' },
   { path: '/knowledge', label: '知识库', icon: 'knowledge' },
   { path: '/api-tokens', label: 'API Token', icon: 'key' },
+  { path: '/users', label: '用户管理', icon: 'user', adminOnly: true },
 ];
 
 export const externalLinks = [

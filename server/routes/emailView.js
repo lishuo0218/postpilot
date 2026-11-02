@@ -2,14 +2,12 @@ const express = require('express');
 const crypto = require('crypto');
 const { pool } = require('../config/database');
 const { authMiddleware } = require('../middleware/auth');
+const { getSignSecret } = require('../utils/signSecret');
 
 const router = express.Router();
 
-// 消息签名密钥：启动时强校验，禁止弱默认回退（env 缺失时拒绝启动而非静默降级）
-const SIGN_SECRET = process.env.JWT_SECRET;
-if (!SIGN_SECRET) {
-  throw new Error('环境变量 JWT_SECRET 未配置，无法生成邮件视图签名，拒绝启动');
-}
+// 签名密钥与 JWT 密钥分离（未配置 SIGN_SECRET 时回退 JWT_SECRET，兼容存量部署）
+const SIGN_SECRET = getSignSecret();
 
 // 签名有效期：7 天
 const SIGN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -82,7 +80,7 @@ function verifySignWithUser(emailId, userId, sign) {
 }
 
 // 公开接口：获取邮件详情（需要 sign 校验，但仍需登录）
-// 登录校验由 authMiddleware 完成，sign 校验防止越权访问其他用户邮件
+// 多用户隔离：登录用户必须与邮件归属者一致，签名仅防链接伪造，归属校验防越权
 router.get('/emails/public/:id', authMiddleware, async (req, res) => {
   try {
     const emailId = parseInt(req.params.id);
@@ -102,6 +100,11 @@ router.get('/emails/public/:id', authMiddleware, async (req, res) => {
     }
 
     const emailUserId = emails[0].user_id;
+
+    // 归属校验：仅邮件所有者本人可查看（多用户越权修复）
+    if (emailUserId !== parseInt(req.user.id, 10)) {
+      return res.status(403).json({ error: '无权访问该邮件' });
+    }
 
     // 验证签名（必须用邮件归属的 userId 验证）
     if (!verifySignWithUser(emailId, emailUserId, sign)) {

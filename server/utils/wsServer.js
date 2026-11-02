@@ -1,10 +1,10 @@
 const { WebSocketServer } = require('ws');
 const cookie = require('cookie');
-const { pool } = require('../config/database');
 const { verifyToken } = require('../utils/jwtUtils');
+const { isUserAllowed } = require('./userAccess');
 
-// 单用户模式：非 SINGLE_USER_ID 的连接一律拒绝（与 Cookie/Bearer 认证语义一致）
-const SINGLE_USER_ID = parseInt(process.env.SINGLE_USER_ID || '1', 10);
+// 多用户模式（白名单审批制）：仅 allowed_users 中 status=approved 的用户可建立连接
+// （与 Cookie/Bearer 认证语义一致，拉黑后 30s 内生效）
 
 // userId -> Set<WebSocket>
 const userSockets = new Map();
@@ -32,7 +32,7 @@ function initWebSocket(server) {
     maxPayload: MAX_MESSAGE_SIZE
   });
 
-  wss.on('connection', function (ws, req) {
+  wss.on('connection', async function (ws, req) {
     // 从 cookie 中解析 JWT 进行鉴权
     var userId = null;
     try {
@@ -49,11 +49,6 @@ function initWebSocket(server) {
           ws.close(4003, '无效的令牌类型');
           return;
         }
-        // 单用户模式：拒绝其他用户的连接
-        if (decoded.id !== SINGLE_USER_ID) {
-          ws.close(4003, '无权访问');
-          return;
-        }
         userId = decoded.id;
       }
     } catch (err) {
@@ -62,6 +57,13 @@ function initWebSocket(server) {
 
     if (!userId) {
       ws.close(4001, '未授权');
+      return;
+    }
+
+    // 多用户白名单：仅 approved 用户可建立连接（fail-closed，isUserAllowed 内部已捕获异常）
+    var allowed = await isUserAllowed(userId);
+    if (!allowed) {
+      ws.close(4003, '无权访问');
       return;
     }
 
