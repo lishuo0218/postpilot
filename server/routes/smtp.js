@@ -68,7 +68,8 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
   try {
-    const { name, host, port, username, password, secure, sender_name, imap_host, imap_port, imap_secure } = req.body;
+    const { name, username, password, secure, imap_host, imap_port, imap_secure } = req.body;
+    let { host, port, sender_name } = req.body;
 
     if (!name || !host || !port || !username || !password) {
       return res.status(400).json({ error: '所有字段均为必填' });
@@ -116,7 +117,8 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, host, port, username, password, secure, sender_name, imap_host, imap_port, imap_secure } = req.body;
+    const { name, username, password, secure, imap_host, imap_port, imap_secure } = req.body;
+    let { host, port, sender_name } = req.body;
 
     const [existing] = await pool.query(
       'SELECT * FROM smtp_configs WHERE id = ? AND user_id = ?',
