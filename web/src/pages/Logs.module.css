@@ -470,18 +470,49 @@
 }
 
 /* ---------- 邮件正文 ---------- */
-.detailBody {
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background: var(--bg-surface);
+.detailHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.detailFrame {
+.expandBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: var(--glass-strong);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  transition: all var(--transition-fast);
+}
+
+.expandBtn:hover {
+  color: var(--text);
+  border-color: var(--accent-ring);
+  background: var(--primary-subtle);
+}
+
+.expandBtn svg {
+  flex-shrink: 0;
+}
+
+/* 正文视口：短邮件自然铺开，长邮件在窗口内滚动（不再被 400px 卡住） */
+.detailBody {
+  position: relative;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  max-height: 78vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.detailPreview {
   width: 100%;
-  min-height: 400px;
-  border: none;
-  display: block;
 }
 
 .detailText {

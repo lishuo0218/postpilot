@@ -10,7 +10,7 @@
  * @param {string} [props.title] - 标题
  * @param {React.ReactNode} props.children - 内容
  * @param {React.ReactNode} [props.footer] - 底部操作区
- * @param {'md'|'lg'} [props.size='md'] - 宽度: md(480px) / lg(640px)
+ * @param {'md'|'lg'|'xl'} [props.size='md'] - 宽度: md(480px) / lg(640px) / xl(880px)
  * @param {boolean} [props.closeOnOverlay=true] - 点击遮罩关闭
  */
 import { useEffect } from 'react';

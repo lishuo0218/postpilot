@@ -51,6 +51,73 @@ function measureNaturalWidth(doc) {
   return maxRight;
 }
 
+/**
+ * 找到距离 el 最近的可纵向滚动祖先（包括 document 滚动层）
+ */
+function findScrollParent(el) {
+  let node = el ? el.parentElement : null;
+  while (node) {
+    const overflowY = getComputedStyle(node).overflowY;
+    if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 1) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+
+/**
+ * 把滚轮位移依次交给外层滚动容器
+ *
+ * iframe 高度等于内容高度时，iframe 自身不产生滚动，滚轮事件会在 iframe
+ * 文档内被吞掉，导致鼠标悬停在邮件正文上时侧栏/弹窗无法滚动。
+ * 这里把位移递给外层可滚动元素，并在一个容器滚到底后继续交给下一个。
+ *
+ * @returns {boolean} 外层是否发生了滚动
+ */
+function scrollOuterContainers(startEl, deltaY) {
+  let node = startEl;
+  let left = deltaY;
+  let moved = false;
+
+  while (node && Math.abs(left) > 0.5) {
+    const scroller = findScrollParent(node);
+    if (!scroller) break;
+    const before = scroller.scrollTop;
+    scroller.scrollTop = Math.max(0, before + left);
+    const step = scroller.scrollTop - before;
+    if (step !== 0) {
+      moved = true;
+      left -= step;
+    }
+    // 已经到文档根节点就不再继续，避免死循环
+    if (scroller === document.scrollingElement || scroller === document.documentElement) break;
+    node = scroller;
+    // 当前容器还能滚却滚不动（已到边界）时，继续找上层容器
+  }
+
+  return moved;
+}
+
+/**
+ * 判断滚轮下方是否还有 iframe 内部可滚动元素（如邮件内嵌的固定高度容器）
+ * 若有且还没滚到边界，就让 iframe 自己处理，避免内外两层同时滚动。
+ */
+function hasInnerScrollableTarget(target, doc, deltaY) {
+  if (!target || !doc || !doc.defaultView) return false;
+  let node = target;
+  while (node && node !== doc.body && node !== doc.documentElement) {
+    const overflowY = doc.defaultView.getComputedStyle(node).overflowY;
+    if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 1) {
+      const atTop = node.scrollTop <= 0;
+      const atBottom = node.scrollTop + node.clientHeight >= node.scrollHeight - 1;
+      if (!(deltaY < 0 && atTop) && !(deltaY > 0 && atBottom)) return true;
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
 export function HtmlPreview({
   html = '',
   scale = 1,
@@ -130,6 +197,21 @@ export function HtmlPreview({
       });
       // 存储 observer 以便清理
       iframe._mo = mo;
+
+      // iframe 高度等于内容高度（自身不滚动），滚轮事件会被 iframe 吞掉。
+      // 把滚轮位移转发给外层滚动容器（侧栏 / 弹窗 / 页面）。
+      const onWheel = (e) => {
+        try {
+          const delta =
+            e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+          if (hasInnerScrollableTarget(e.target, doc, delta)) return;
+          if (scrollOuterContainers(iframe, delta)) e.preventDefault();
+        } catch (err) {
+          // 忽略
+        }
+      };
+      doc.addEventListener('wheel', onWheel, { passive: false });
+      iframe._wheel = onWheel;
     } catch (e) {
       // 忽略
     }
@@ -148,13 +230,21 @@ export function HtmlPreview({
     return () => cancelAnimationFrame(id);
   }, [srcDoc, syncHeight]);
 
-  // 清理 MutationObserver
+  // 清理 MutationObserver / 滚轮监听
   useEffect(() => {
     return () => {
       const iframe = iframeRef.current;
       if (iframe?._mo) {
         iframe._mo.disconnect();
         iframe._mo = null;
+      }
+      if (iframe?._wheel) {
+        try {
+          iframe.contentDocument?.removeEventListener('wheel', iframe._wheel);
+        } catch (e) {
+          // iframe 文档已卸载，忽略
+        }
+        iframe._wheel = null;
       }
     };
   }, []);

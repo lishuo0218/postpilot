@@ -1,4 +1,28 @@
 /**
+ * 从邮件 HTML 中剥离本站阅读追踪像素
+ *
+ * 打开「发送详情」/ 收件箱里由自己发出的邮件时，正文里仍带着发送时嵌入的
+ * /api/email/track/<id> 像素。若浏览器直接加载它，就会把「后台预览」误记成
+ * 「收件人已读」。因此所有预览类渲染都必须先剥离该像素。
+ *
+ * @param {string} html
+ * @returns {string}
+ */
+export function stripTrackingPixels(html) {
+  if (!html || typeof html !== 'string') return html;
+
+  // <img src=".../api/email/track/xxx">
+  let cleaned = html.replace(/<img\b[^>]*>/gi, (tag) =>
+    tag.includes('/api/email/track/') ? '' : tag
+  );
+
+  // CSS 背景图形式：url(".../api/email/track/xxx")
+  cleaned = cleaned.replace(/url\(\s*(['"]?)[^)]*\/api\/email\/track\/[^)]*\)/gi, 'none');
+
+  return cleaned;
+}
+
+/**
  * 邮件 HTML 文档构造（统一入口）
  *
  * 渲染策略：完全忠于浏览器直接打开的效果。
@@ -17,7 +41,9 @@ export function buildEmailDocument(bodyHtml, options = {}) {
     return '<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body></body></html>';
   }
 
-  const html = highlightVars ? highlightVariables(bodyHtml) : bodyHtml;
+  // 预览不加载追踪像素，避免误统计阅读
+  const source = stripTrackingPixels(bodyHtml);
+  const html = highlightVars ? highlightVariables(source) : source;
 
   // 完整文档：原样返回，与浏览器直接打开一致
   if (isCompleteDocument(html)) {

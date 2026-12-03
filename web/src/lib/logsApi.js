@@ -28,10 +28,15 @@ export async function fetchSingleTracking(id) {
   return api(`/api/email/logs/tracking-single/${id}`);
 }
 
-export async function deleteEmailLogs(ids, forceLocal = false) {
+/**
+ * 删除发送记录
+ * - batchIds: 批次 UUID，删除整批收件人
+ * - ids: 行 id（仅用于没有 batch_id 的旧记录）
+ */
+export async function deleteEmailLogs({ ids = [], batchIds = [] } = {}, forceLocal = false) {
   return api('/api/email/logs/delete', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids, forceLocal }),
+    body: JSON.stringify({ ids, batchIds, forceLocal }),
   });
 }

@@ -18,10 +18,13 @@ import { Badge } from '../components/Badge';
 import { Pagination } from '../components/Pagination';
 import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { HtmlPreview } from '../components/HtmlPreview';
+import { PreviewModal } from '../components/PreviewModal';
 import { useToast } from '../components/Toast';
 import {
   fetchEmailLogs,
   fetchTrackingDetail,
+  fetchSingleTracking,
   deleteEmailLogs,
 } from '../lib/logsApi';
 import styles from './Logs.module.css';
@@ -47,6 +50,8 @@ export default function LogsPage() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLog, setDetailLog] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  // 正文全屏预览（复用 PreviewModal 的渲染/源码/打印能力）
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   /* ---------- 删除确认 ---------- */
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -77,11 +82,11 @@ export default function LogsPage() {
   }, [filter]);
 
   /* ---------- 选中操作 ---------- */
-  const toggleSelect = (batchId) => {
+  const toggleSelect = (key) => {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(batchId)) next.delete(batchId);
-      else next.add(batchId);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
@@ -89,11 +94,11 @@ export default function LogsPage() {
   const toggleSelectAll = () => {
     setSelected((prev) => {
       if (prev.size === logs.length) return new Set();
-      return new Set(logs.map((l) => l.batchId));
+      return new Set(logs.map(logKey));
     });
   };
 
-  const allSelected = logs.length > 0 && selected.size === logs.length;
+  const allSelected = logs.length > 0 && logs.every((log) => selected.has(logKey(log)));
   const someSelected = selected.size > 0;
 
   /* ---------- 打开详情 ---------- */
@@ -102,11 +107,33 @@ export default function LogsPage() {
     setDetailLog(log);
     setDetailLoading(true);
     try {
-      const data = await fetchTrackingDetail(log.batchId);
-      // 用最新追踪数据更新收件人列表
-      setDetailLog((prev) =>
-        prev ? { ...prev, recipients: data.recipients || prev.recipients } : prev
-      );
+      // 列表按 20 行分页，大收件人批次的头部统计可能只覆盖分页内的部分记录；
+      // 追踪接口会返回整个批次的完整数据，用它重算统计值。
+      // 无 batch_id 的旧记录（单条）走 tracking-single。
+      let recipients = null;
+      if (log.batchId) {
+        const data = await fetchTrackingDetail(log.batchId);
+        recipients = data.recipients || null;
+      } else if (log.recipients && log.recipients[0] && log.recipients[0].id) {
+        const data = await fetchSingleTracking(log.recipients[0].id);
+        recipients = data.recipients || null;
+      }
+
+      if (recipients && recipients.length > 0) {
+        const readCount = recipients.filter((r) => r.trackable === 1 && r.is_read === 1).length;
+        const trackableCount = recipients.filter((r) => r.trackable === 1 && r.tracking_id).length;
+        setDetailLog((prev) =>
+          prev
+            ? {
+                ...prev,
+                recipients,
+                readCount,
+                trackableCount,
+                totalRecipients: recipients.length,
+              }
+            : prev
+        );
+      }
     } catch (err) {
       // 静默：使用列表内嵌的收件人数据
     } finally {
@@ -115,23 +142,45 @@ export default function LogsPage() {
   };
 
   /* ---------- 删除入口 ---------- */
+  // batch 用 UUID、无 batch_id 的旧记录用行 id：
+  // 绝不能把 UUID 塞进行 id（MySQL 会把 '5b9b-...' 转成 5，删掉无关记录）。
+  const buildDeleteTarget = (groups) => {
+    const batchIds = [];
+    const ids = [];
+    groups.forEach((log) => {
+      if (!log) return;
+      if (log.batchId) {
+        batchIds.push(log.batchId);
+        return;
+      }
+      const rowId = log.recipients && log.recipients[0] && log.recipients[0].id;
+      if (rowId) ids.push(rowId);
+    });
+    return { batchIds, ids, count: groups.length };
+  };
+
   const openBatchDelete = () => {
-    setDeleteTarget({ batchIds: Array.from(selected) });
+    const groups = logs.filter((log) => selected.has(logKey(log)));
+    setDeleteTarget(buildDeleteTarget(groups));
     setDeleteOpen(true);
   };
 
-  const openSingleDelete = (batchId) => {
+  const openSingleDelete = (log) => {
     setDetailOpen(false);
-    setDeleteTarget({ batchIds: [batchId] });
+    setPreviewOpen(false);
+    setDeleteTarget(buildDeleteTarget([log]));
     setDeleteOpen(true);
   };
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    const count = deleteTarget.batchIds.length;
+    const count = deleteTarget.count;
     try {
-      await deleteEmailLogs(deleteTarget.batchIds);
-      toast.success(`已删除 ${count} 条发送记录`);
+      const result = await deleteEmailLogs({
+        ids: deleteTarget.ids,
+        batchIds: deleteTarget.batchIds,
+      });
+      toast.success(`已删除 ${result?.deletedCount ?? count} 条发送记录`);
       setDeleteOpen(false);
       setSelected(new Set());
       setDetailLog(null);
@@ -233,10 +282,10 @@ export default function LogsPage() {
           <div className={styles.cardGrid}>
             {logs.map((log) => (
               <LogCard
-                key={log.batchId}
+                key={logKey(log)}
                 log={log}
-                selected={selected.has(log.batchId)}
-                onSelect={() => toggleSelect(log.batchId)}
+                selected={selected.has(logKey(log))}
+                onSelect={() => toggleSelect(logKey(log))}
                 onOpen={() => openDetail(log)}
               />
             ))}
@@ -254,15 +303,18 @@ export default function LogsPage() {
       {/* ============ 详情抽屉 ============ */}
       <Drawer
         open={detailOpen}
-        onClose={() => setDetailOpen(false)}
+        onClose={() => {
+          setDetailOpen(false);
+          setPreviewOpen(false);
+        }}
         title="发送详情"
-        size="lg"
+        size="xl"
         footer={
           detailLog && (
             <Button
               variant="danger"
               icon="trash"
-              onClick={() => openSingleDelete(detailLog.batchId)}
+              onClick={() => openSingleDelete(detailLog)}
             >
               删除记录
             </Button>
@@ -270,11 +322,24 @@ export default function LogsPage() {
         }
       >
         {detailLog ? (
-          <LogDetail log={detailLog} loading={detailLoading} />
+          <LogDetail
+            log={detailLog}
+            loading={detailLoading}
+            onExpand={() => setPreviewOpen(true)}
+          />
         ) : (
           <div className={styles.detailLoading}><Spinner /></div>
         )}
       </Drawer>
+
+      {/* 正文全屏预览 */}
+      <PreviewModal
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        mode="body"
+        html={detailLog?.bodyHtml || ''}
+        subject={detailLog?.subject || ''}
+      />
 
       {/* ============ 删除确认 ============ */}
       <ConfirmDialog
@@ -282,7 +347,7 @@ export default function LogsPage() {
         onClose={() => setDeleteOpen(false)}
         onConfirm={handleDelete}
         title="删除发送记录"
-        message={`确定要删除选中的 ${deleteTarget?.batchIds.length || 0} 条发送记录吗？此操作不可撤销。`}
+        message={`确定要删除选中的 ${deleteTarget?.count || 0} 条发送记录吗？此操作不可撤销。`}
         confirmText="删除"
         tone="danger"
       />
@@ -361,7 +426,7 @@ function LogCard({ log, selected, onSelect, onOpen }) {
 
 /* ---------- 详情内容 ---------- */
 
-function LogDetail({ log, loading }) {
+function LogDetail({ log, loading, onExpand }) {
   const status = log.status || 'pending';
   const statusVariant =
     status === 'success' ? 'success' : status === 'failed' ? 'danger' : 'warning';
@@ -457,17 +522,26 @@ function LogDetail({ log, loading }) {
 
       {/* 邮件正文 */}
       <div className={styles.detailSection}>
-        <div className={styles.sectionTitle}>
-          <Icon name="mail" size={14} />
-          <span>邮件正文</span>
+        <div className={styles.detailHead}>
+          <span className={styles.sectionTitle}>
+            <Icon name="mail" size={14} />
+            <span>邮件正文</span>
+          </span>
+          {log.bodyHtml && (
+            <button type="button" className={styles.expandBtn} onClick={onExpand}>
+              <Icon name="external" size={13} />
+              <span>全屏查看</span>
+            </button>
+          )}
         </div>
         <div className={styles.detailBody}>
           {log.bodyHtml ? (
-            <iframe
+            <HtmlPreview
+              html={log.bodyHtml}
+              minHeight={480}
+              fitToWidth
               title="邮件正文"
-              srcDoc={buildEmailDocument(log.bodyHtml)}
-              className={styles.detailFrame}
-              sandbox="allow-same-origin"
+              className={styles.detailPreview}
             />
           ) : (
             <pre className={styles.detailText}>{log.bodyText || '(无内容)'}</pre>
@@ -516,6 +590,14 @@ function RecipientRow({ recipient }) {
 
 /* ---------- 工具函数 ---------- */
 
+// 列表分组 key：有 batch_id 用 UUID，旧的无 batch 记录用 single_<行id>
+function logKey(log) {
+  if (!log) return 'unknown';
+  if (log.batchId) return log.batchId;
+  const first = log.recipients && log.recipients[0];
+  return 'single_' + (first ? first.id : 'unknown');
+}
+
 function formatLogDate(dateStr) {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
@@ -541,33 +623,3 @@ function sourceText(source) {
   return map[source] || source;
 }
 
-function buildEmailDocument(bodyHtml) {
-  return `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<style>
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: #ffffff;
-    color: #1a1a1a;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-    font-size: 14px;
-    line-height: 1.65;
-    word-wrap: break-word;
-  }
-  .email-body { padding: 16px; }
-  a { color: #c0492f; }
-  img { max-width: 100%; height: auto; }
-  table { max-width: 100%; border-collapse: collapse; }
-  pre { background: #f6f5f3; padding: 12px; border-radius: 6px; overflow-x: auto; }
-  blockquote { margin: 0; padding: 8px 16px; border-left: 3px solid #e8d9cc; color: #5a5a5a; }
-</style>
-</head>
-<body>
-<div class="email-body">${bodyHtml || ''}</div>
-</body>
-</html>`;
-}

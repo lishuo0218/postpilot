@@ -3,6 +3,7 @@ const fs = require('fs');
 const { pool } = require('../config/database');
 const { getRecipientName } = require('./recipientHelper');
 const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
+const { embedTrackingPixel } = require('./tracking');
 
 // 内存中的定时器映射：logId -> timeoutId
 const scheduledTimers = new Map();
@@ -10,25 +11,6 @@ const scheduledTimers = new Map();
 // 检查间隔（毫秒），每30秒检查一次
 const CHECK_INTERVAL = 30 * 1000;
 let checkTimer = null;
-
-// 获取追踪基础URL
-function getTrackingBaseUrl() {
-  if (process.env.TRACKING_BASE_URL) {
-    return process.env.TRACKING_BASE_URL.replace(/\/+$/, '');
-  }
-  return 'http://localhost:' + (process.env.PORT || 2269);
-}
-
-// 在HTML邮件中嵌入追踪像素
-function embedTrackingPixel(html, trackingId) {
-  const baseUrl = getTrackingBaseUrl();
-  const trackingUrl = baseUrl + '/api/email/track/' + trackingId;
-  const pixelHtml = '<img src="' + trackingUrl + '" width="1" height="1" alt="" style="display:none;border:0;outline:none;text-decoration:none;opacity:0;">';
-  if (html.toLowerCase().includes('</body>')) {
-    return html.replace(/<\/body>/i, pixelHtml + '</body>');
-  }
-  return html + pixelHtml;
-}
 
 /**
  * 启动定时调度器

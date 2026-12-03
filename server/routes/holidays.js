@@ -8,6 +8,7 @@ const { pool } = require('../config/database');
 const { createSmtpTransport, buildFromAddress } = require('../utils/smtpTransport');
 const { authMiddleware } = require('../middleware/auth');
 const { getRecipientName } = require('../utils/recipientHelper');
+const { embedTrackingPixel } = require('../utils/tracking');
 
 const router = express.Router();
 
@@ -618,15 +619,8 @@ async function sendHolidayGreeting(userId, holidayKey, def) {
     // 替换 {{recipient_name}}
     var personalizedHtml = htmlContent.replace(/\{\{recipient_name\}\}/g, contact.name || contact.email.split('@')[0]);
 
-    // 嵌入追踪像素
-    var baseUrl = process.env.TRACKING_BASE_URL ? process.env.TRACKING_BASE_URL.replace(/\/+$/, '') : 'http://localhost:' + (process.env.PORT || 2269);
-    var trackingUrl = baseUrl + '/api/email/track/' + trackingId;
-    var pixelHtml = '<img src="' + trackingUrl + '" width="1" height="1" alt="" style="display:none;border:0;outline:none;text-decoration:none;opacity:0;">';
-    if (personalizedHtml.toLowerCase().includes('</body>')) {
-      personalizedHtml = personalizedHtml.replace(/<\/body>/i, pixelHtml + '</body>');
-    } else {
-      personalizedHtml += pixelHtml;
-    }
+    // 嵌入追踪像素（幂等：会先清除正文里已存在的旧像素，避免重复计数）
+    personalizedHtml = embedTrackingPixel(personalizedHtml, trackingId);
 
     var mailOptions = {
       from: fromEmail,

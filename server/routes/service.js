@@ -144,7 +144,7 @@ router.post('/send', async (req, res) => {
 
         // 记录发送日志
         await pool.query(
-          'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, batch_id, message_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, batch_id, message_id, source, trackable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             req.apiToken.userId,
             config.id,
@@ -158,7 +158,10 @@ router.post('/send', async (req, res) => {
             'success',
             batchId,
             info.messageId || null,
-            'api'
+            'api',
+            // API 发送未嵌入追踪像素（无 tracking_id），标记为不可追踪，
+            // 否则会被统计成「可追踪但永远未读」。
+            0
           ]
         );
 
@@ -167,7 +170,7 @@ router.post('/send', async (req, res) => {
         console.error('发送邮件给 ' + recipient + ' 失败:', err.message);
 
         await pool.query(
-          'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, subject, body_text, body_html, status, error_message, batch_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, subject, body_text, body_html, status, error_message, batch_id, source, trackable) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
           [
             req.apiToken.userId,
             config.id,
@@ -179,7 +182,8 @@ router.post('/send', async (req, res) => {
             'failed',
             err.message,
             batchId,
-            'api'
+            'api',
+            0
           ]
         );
 

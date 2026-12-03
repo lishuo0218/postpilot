@@ -10,6 +10,11 @@ const { deleteSentEmailsFromServer } = require('../utils/sentSync');
 const { getRecipientName, extractEmailAddress, isValidEmail } = require('../utils/recipientHelper');
 const { createSmtpTransport, buildFromAddress } = require('../utils/smtpTransport');
 const { authMiddleware } = require('../middleware/auth');
+const {
+  embedTrackingPixel,
+  stripTrackingPixels,
+  isSelfPreviewRequest
+} = require('../utils/tracking');
 
 const router = express.Router();
 
@@ -61,30 +66,21 @@ router.get('/track/:trackingId', async (req, res) => {
   try {
     const { trackingId } = req.params;
 
-    const [rows] = await pool.query(
-      'SELECT id, is_read, last_read_at FROM email_logs WHERE tracking_id = ?',
-      [trackingId]
-    );
-
-    if (rows.length > 0) {
-      const row = rows[0];
-      const now = new Date();
-      const oneMinuteAgo = new Date(now.getTime() - 60 * 1000);
-
-      // 时间窗口去重：如果上次阅读时间在1分钟以内，忽略本次请求
-      if (row.is_read === 1 && row.last_read_at && new Date(row.last_read_at) > oneMinuteAgo) {
-        // 在去重窗口内，不计数，直接返回像素
-      } else if (row.is_read === 0) {
-        await pool.query(
-          'UPDATE email_logs SET is_read = 1, read_count = read_count + 1, first_read_at = NOW(), last_read_at = NOW() WHERE tracking_id = ?',
-          [trackingId]
-        );
-      } else {
-        await pool.query(
-          'UPDATE email_logs SET read_count = read_count + 1, last_read_at = NOW() WHERE tracking_id = ?',
-          [trackingId]
-        );
-      }
+    // 后台预览（发送详情等）也会渲染已发送正文：这类同源请求不能算作收件人阅读。
+    // 前端已剥离像素，这里作为旧缓存前端 / 其他客户端的兜底。
+    if (!isSelfPreviewRequest(req)) {
+      // 每次真实拉取像素都计一次阅读（不做时间窗口去重）：
+      // read_count 表示收件人实际打开/加载邮件的次数。
+      // 后台预览已由上面的同源判断过滤，不会污染计数。
+      await pool.query(
+        'UPDATE email_logs ' +
+        'SET is_read = 1, ' +
+        '    read_count = read_count + 1, ' +
+        '    first_read_at = IFNULL(first_read_at, NOW()), ' +
+        '    last_read_at = NOW() ' +
+        'WHERE tracking_id = ? AND trackable = 1',
+        [trackingId]
+      );
     }
   } catch (err) {
     console.error('追踪像素处理失败:', err);
@@ -98,33 +94,6 @@ router.get('/track/:trackingId', async (req, res) => {
 
 // 以下路由需要认证
 router.use(authMiddleware);
-
-// 获取追踪基础URL
-function getTrackingBaseUrl(req) {
-  if (process.env.TRACKING_BASE_URL) {
-    return process.env.TRACKING_BASE_URL.replace(/\/+$/, '');
-  }
-  if (req) {
-    return req.protocol + '://' + req.get('host');
-  }
-  return 'http://localhost:' + (process.env.PORT || 2269);
-}
-
-// 生成追踪像素HTML
-function generateTrackingPixelHtml(trackingId, req) {
-  const baseUrl = getTrackingBaseUrl(req);
-  const trackingUrl = baseUrl + '/api/email/track/' + trackingId;
-  return '<img src="' + trackingUrl + '" width="1" height="1" alt="" style="display:none;border:0;outline:none;text-decoration:none;opacity:0;">';
-}
-
-// 在HTML邮件中嵌入追踪像素
-function embedTrackingPixel(html, trackingId, req) {
-  const pixelHtml = generateTrackingPixelHtml(trackingId, req);
-  if (html.toLowerCase().includes('</body>')) {
-    return html.replace(/<\/body>/i, pixelHtml + '</body>');
-  }
-  return html + pixelHtml;
-}
 
 // 解析收件人列表（支持逗号分隔）
 function parseRecipients(recipientsStr) {
@@ -458,7 +427,16 @@ router.get('/logs', async (req, res) => {
     logs.forEach(function (log) {
       var groupKey = log.batch_id || ('single_' + log.id);
       if (batchMap[groupKey]) {
-        batchMap[groupKey].recipients.push(log);
+        var existingGroup = batchMap[groupKey];
+        existingGroup.recipients.push(log);
+        // 失败的收件人记录没有正文，用批次中其他记录的正文补齐，
+        // 否则第一条恰好发送失败时，详情抽屉会显示「无内容」。
+        if (!existingGroup.bodyHtml && log.body_html) {
+          existingGroup.bodyHtml = stripTrackingPixels(log.body_html);
+        }
+        if (!existingGroup.bodyText && log.body_text) {
+          existingGroup.bodyText = log.body_text;
+        }
       } else {
         var group = {
           batchId: log.batch_id || null,
@@ -472,7 +450,9 @@ router.get('/logs', async (req, res) => {
           isForward: log.is_forward === 1,
           source: log.source || 'local',
           folderName: log.folder_name || null,
-          bodyHtml: log.body_html || null,
+          // 后台预览不展示追踪像素：否则打开详情抽屉就会触发 /api/email/track，
+          // 把「自己预览」误记成「收件人已读」。DB 中存储的仍是发送时的原始正文。
+          bodyHtml: log.body_html ? stripTrackingPixels(log.body_html) : null,
           bodyText: log.body_text || null,
           attachments: log.attachments ? (typeof log.attachments === 'string' ? JSON.parse(log.attachments) : log.attachments) : null,
           recipients: [log]
@@ -489,8 +469,8 @@ router.get('/logs', async (req, res) => {
       var trackableCount = 0;
 
       group.recipients.forEach(function (r) {
-        if (r.trackable === 1) trackableCount++;
-        if (r.is_read === 1) readCount++;
+        if (r.trackable === 1 && r.tracking_id) trackableCount++;
+        if (r.trackable === 1 && r.is_read === 1) readCount++;
       });
 
       group.totalRecipients = totalRecipients;
@@ -560,17 +540,42 @@ router.get('/logs/tracking-single/:id', async (req, res) => {
 // 删除发送记录（支持单条和批量，物理删除）
 router.post('/logs/delete', async (req, res) => {
   try {
-    const { ids, forceLocal } = req.body;
+    const { ids, batchIds, forceLocal } = req.body;
 
-    if (!ids || !Array.isArray(ids) || ids.length === 0) {
+    // 行 id 必须是正整数；批次 UUID 必须放在 batchIds 里。
+    // 若把 UUID 传进 ids，MySQL 会把它弱转为前导数字（'5b9b-...' → 5），
+    // 结果删掉完全无关的记录，所以这里严格校验、宁可直接报错。
+    const rowIds = Array.isArray(ids)
+      ? ids.filter(function (v) { return Number.isInteger(v) && v > 0; })
+      : [];
+    const batchList = Array.isArray(batchIds)
+      ? batchIds.filter(function (v) { return typeof v === 'string' && v.length > 0; })
+      : [];
+
+    if (rowIds.length !== (Array.isArray(ids) ? ids.length : 0) ||
+        batchList.length !== (Array.isArray(batchIds) ? batchIds.length : 0)) {
+      return res.status(400).json({ error: '无效的记录 ID' });
+    }
+
+    if (rowIds.length === 0 && batchList.length === 0) {
       return res.status(400).json({ error: '请选择要删除的记录' });
     }
 
+    var whereParts = [];
+    var whereParams = [];
+    if (rowIds.length > 0) {
+      whereParts.push('id IN (' + rowIds.map(function () { return '?'; }).join(',') + ')');
+      whereParams = whereParams.concat(rowIds);
+    }
+    if (batchList.length > 0) {
+      whereParts.push('batch_id IN (' + batchList.map(function () { return '?'; }).join(',') + ')');
+      whereParams = whereParams.concat(batchList);
+    }
+
     // 验证所有记录都属于当前用户
-    const placeholders = ids.map(function () { return '?'; }).join(',');
     const [rows] = await pool.query(
-      'SELECT id, status, batch_id, smtp_config_id, uid, folder_name, source FROM email_logs WHERE id IN (' + placeholders + ') AND user_id = ?',
-      ids.concat([req.user.id])
+      'SELECT id, status, batch_id, smtp_config_id, uid, folder_name, source FROM email_logs WHERE (' + whereParts.join(' OR ') + ') AND user_id = ?',
+      whereParams.concat([req.user.id])
     );
 
     if (rows.length === 0) {
