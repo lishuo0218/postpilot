@@ -75,3 +75,10 @@ ecosystem.config.js.bak
 
 # 服务器文件本地副本（仅供对比参考，不入仓库）
 post.lishuo.top/
+
+# 一次性安全扫描报告（不入仓库）
+scancode-report/
+
+# 邮件模板资源（运行时本地文件，不入仓库）
+祝福邮件模板/
+邮件模板/
