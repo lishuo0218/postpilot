@@ -45,6 +45,8 @@ const AI_RAIL_DEFAULT = 400;
 const AI_RAIL_MIN = 320;
 const AI_RAIL_MAX = 560;
 const AI_RAIL_WIDTH_KEY = 'compose_ai_rail_width';
+// 文本类附件扩展名（内容可提取为纯文本，供 AI 上下文使用）
+const ATTACHMENT_TEXT_EXT = /\.(txt|csv|md|log|json)$/i;
 
 export default function ComposePage() {
   const navigate = useNavigate();
@@ -74,6 +76,8 @@ export default function ComposePage() {
 
   /* ---------- 附件 ---------- */
   const [attachments, setAttachments] = useState([]);
+  // 文本类附件的内容提取缓存（key: name:size:lastModified → 提取文本），供 AI 上下文使用
+  const [attachmentTexts, setAttachmentTexts] = useState({});
 
   /* ---------- 发送 ---------- */
   const [sending, setSending] = useState(false);
@@ -343,6 +347,33 @@ export default function ComposePage() {
   );
 
   /* ---------- AI 上下文 ---------- */
+  // 文本类附件内容提取：mime 为 text/* 或扩展名为 txt/csv/md/log/json 的文件读取全文，供 AI 参考
+  const attachmentFileKey = useCallback(
+    (f) => `${f.name}:${f.size}:${f.lastModified}`,
+    []
+  );
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const entries = await Promise.all(
+        attachments.map(async (f) => {
+          const isText = (f.type && f.type.startsWith('text/')) || ATTACHMENT_TEXT_EXT.test(f.name);
+          if (!isText) return [attachmentFileKey(f), null];
+          try {
+            const text = await f.text();
+            return [attachmentFileKey(f), text];
+          } catch (e) {
+            return [attachmentFileKey(f), null];
+          }
+        })
+      );
+      if (!cancelled) setAttachmentTexts(Object.fromEntries(entries));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [attachments, attachmentFileKey]);
+
   const aiContext = useMemo(
     () => ({
       sender: (() => {
@@ -353,20 +384,53 @@ export default function ComposePage() {
           email: c.username || '',
         };
       })(),
-      recipients: toChips.map((c) => c.email),
-      cc: ccChips.map((c) => c.email),
+      // 收件人/抄送/密送均携带姓名，供 AI 辨识称呼
+      recipients: toChips.map((c) => ({ email: c.email, name: c.name || '' })),
+      cc: ccChips.map((c) => ({ email: c.email, name: c.name || '' })),
+      bcc: bccChips.map((c) => ({ email: c.email, name: c.name || '' })),
       subject,
       body,
+      attachments: attachments.map((f) => {
+        const text = attachmentTexts[attachmentFileKey(f)];
+        return {
+          name: f.name,
+          size: f.size,
+          type: f.type || '',
+          // 文本类文件的内容全文（非文本文件为 null，仅元数据）
+          content: text != null ? text : null,
+        };
+      }),
+      schedule: {
+        enabled: scheduleMode,
+        scheduledAt: scheduledAt || null,
+      },
       template: selectedTemplate
         ? {
             name: selectedTemplate.name,
             subject: selectedTemplate.subject,
+            // 模板全文（完整 HTML），供 AI 了解模板结构与既有文案
+            content: selectedTemplate.html_content,
             variables: extractTemplateVars(selectedTemplate.html_content),
             filledVariables,
           }
         : null,
     }),
-    [smtpConfigs, smtpValue, toChips, ccChips, subject, body, selectedTemplate, filledVariables]
+    [
+      smtpConfigs,
+      smtpValue,
+      toChips,
+      ccChips,
+      bccChips,
+      subject,
+      body,
+      attachments,
+      attachmentTexts,
+      attachmentFileKey,
+      scheduleMode,
+      scheduledAt,
+      selectedTemplate,
+      filledVariables,
+    ]
   );
 
   /* ---------- 预览数据 ---------- */

@@ -46,6 +46,11 @@ const fullMessageStore = new Map();
 const FULL_MESSAGE_TTL_MS = 30 * 60 * 1000; // 30分钟有效
 const WECOM_TEXT_BYTE_LIMIT = 2048; // 企业微信文本消息字节上限
 
+// Agent 提问等待状态（ask_user 工具触发后，等待用户回答）
+// 格式: { userId: { question, options, multiSelect, expireAt } }
+const askUserStore = new Map();
+const ASK_USER_TTL_MS = 5 * 60 * 1000; // 5分钟内有效
+
 // ====== 指令定义 ======
 const COMMANDS = {
   '/latest': { handler: 'handleLatest', desc: '查看最新邮件', risk: 'low' },
@@ -336,8 +341,50 @@ async function handleWecomMessage(msgData) {
     return;
   }
 
+  // 6.5 Agent 提问等待中：本条消息视为对问题的回答（编号转选项文本），直接回传 Agent
+  const pendingAsk = askUserStore.get(userId);
+  if (pendingAsk && Date.now() < pendingAsk.expireAt) {
+    askUserStore.delete(userId);
+    const answer = resolveAskUserAnswer(pendingAsk, content);
+    await handleAgentMessage(userId, wechatUserId, answer);
+    return;
+  } else if (pendingAsk) {
+    askUserStore.delete(userId);
+  }
+
   // 7. Agent 智能助理
   await handleAgentMessage(userId, wechatUserId, content);
+}
+
+/**
+ * 将用户对 Agent 提问的回复解析为明确答案
+ * - 回复编号（如「2」或多选「1,3」）时映射为对应选项文本
+ * - 回复其他内容则视为自由回答，原样返回（并在前缀标注，便于模型区分）
+ */
+function resolveAskUserAnswer(pendingAsk, content) {
+  const trimmed = String(content || '').trim();
+  const options = pendingAsk.options || [];
+  if (options.length === 0 || !trimmed) {
+    return '（针对提问的回答）' + trimmed;
+  }
+
+  // 提取消息中的所有数字，尝试映射为选项编号
+  const nums = trimmed.match(/\d+/g);
+  if (nums && nums.length > 0) {
+    const indexes = [];
+    nums.forEach(function (n) {
+      const idx = parseInt(n, 10) - 1;
+      if (idx >= 0 && idx < options.length && indexes.indexOf(idx) === -1) indexes.push(idx);
+    });
+    // 只有当消息里除数字和分隔符外没有其他实质内容时，才认定为编号选择
+    const onlyNumbers = /^[\d\s,，、和及与]+?$/.test(trimmed);
+    if (indexes.length > 0 && onlyNumbers) {
+      const picked = indexes.map(function (i) { return options[i]; });
+      return '（针对提问的回答）' + picked.join(pendingAsk.multiSelect ? '；' : '');
+    }
+  }
+
+  return '（针对提问的回答）' + trimmed;
 }
 
 /**
@@ -1745,6 +1792,20 @@ async function handleAgentMessage(userId, wechatUserId, content) {
 
     // 调用 Agent 引擎
     const result = await runAgentLoop(userId, content, agentContext);
+
+    if (result && result.type === 'ask_user' && result.askUser) {
+      // Agent 向用户提问：保存待回答状态，用户下一条消息将作为答案直接回传给 Agent
+      askUserStore.set(userId, {
+        question: result.askUser.question,
+        options: result.askUser.options || [],
+        multiSelect: !!result.askUser.multiSelect,
+        expireAt: Date.now() + ASK_USER_TTL_MS
+      });
+      addConversationMessage(userId, 'user', content);
+      addConversationMessage(userId, 'assistant', result.content);
+      await replyToUser(userId, result.content);
+      return;
+    }
 
     if (result && result.type === 'text' && result.content) {
       // 添加到对话记忆

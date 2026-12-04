@@ -511,16 +511,6 @@
   overflow-y: auto;
 }
 
-/* ========== 问答表单已提交提示 ========== */
-.submittedHint {
-  margin-top: 8px;
-  padding: 6px 10px;
-  border-radius: var(--radius-xs);
-  background: var(--success-light);
-  color: var(--success);
-  font-size: 12px;
-}
-
 /* ========== 头部知识库开关 ========== */
 .knowledgeToggle {
   display: inline-flex;
@@ -592,214 +582,6 @@
   font-size: var(--fs-xs);
   color: var(--text-tertiary);
   padding: 2px 0;
-}
-
-/* ---------- 追问问题卡片 ---------- */
-.questionCard {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px;
-  border-radius: var(--radius-md);
-  background: var(--warning-light);
-  border: 1px solid var(--warning);
-  box-shadow: var(--shadow-xs), inset 0 1px 0 var(--inset-hi);
-}
-
-.questionIntro {
-  margin: 0;
-  font-size: var(--fs-sm);
-  color: var(--text-secondary);
-  line-height: var(--lh-normal);
-}
-
-/* ---------- 分步问答进度条 ---------- */
-.questionProgress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.progressTrack {
-  flex: 1;
-  height: 4px;
-  border-radius: var(--radius-full);
-  background: var(--border-light);
-  overflow: hidden;
-}
-
-.progressFill {
-  height: 100%;
-  border-radius: var(--radius-full);
-  background: linear-gradient(90deg, var(--primary), var(--accent-2));
-  transition: width 300ms var(--ease-out-quart);
-}
-
-.progressText {
-  flex-shrink: 0;
-  font-size: var(--fs-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
-}
-
-.questionField {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border-radius: var(--radius-md);
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  border: 1px solid var(--border-glass);
-  box-shadow: var(--shadow-xs), inset 0 1px 0 var(--inset-hi);
-}
-
-.questionTitle {
-  font-size: var(--fs-sm);
-  font-weight: 700;
-  color: var(--text);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.required {
-  color: var(--danger);
-}
-
-.questionDesc {
-  margin: 0;
-  font-size: var(--fs-xs);
-  color: var(--text-tertiary);
-  line-height: var(--lh-normal);
-}
-
-.options {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-light);
-  font-size: var(--fs-sm);
-  color: var(--text-secondary);
-  text-align: left;
-  transition: all var(--transition-fast);
-}
-
-.option:hover {
-  border-color: var(--primary);
-  background: var(--primary-subtle);
-}
-
-.optionSelected {
-  border-color: var(--primary);
-  background: var(--primary-subtle);
-  color: var(--primary);
-  font-weight: 500;
-}
-
-.optionIndicator {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  border: 1.5px solid var(--border-strong);
-  flex-shrink: 0;
-  color: var(--primary);
-}
-
-.optionSelected .optionIndicator {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--text-on-primary);
-}
-
-.otherInput,
-.textInput {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--input-bg);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-family: var(--font-sans);
-  outline: none;
-  transition: all var(--transition-fast);
-}
-
-.otherInput:focus,
-.textInput:focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 4px var(--accent-ring);
-}
-
-/* ---------- 分步问答操作按钮区 ---------- */
-.questionActions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 2px;
-}
-
-.prevBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  transition: all var(--transition-fast);
-}
-
-.prevBtn:hover:not(:disabled) {
-  background: var(--bg-hover, var(--bg-subtle));
-  color: var(--text);
-}
-
-.prevBtn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.submitAnswerBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 16px;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
-  color: var(--text-on-primary);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  transition: all var(--transition-fast);
-}
-
-.submitAnswerBtn:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--primary-hover), var(--accent-2));
-  box-shadow: 0 8px 22px -4px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.submitAnswerBtn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* ---------- AI 生成的邮件卡片 ---------- */
@@ -886,6 +668,138 @@
 .applyBtn:hover {
   background: linear-gradient(135deg, var(--primary-hover), var(--accent-2));
   box-shadow: 0 8px 22px -4px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+/* ---------- AI 提问卡片（提问工具结果） ---------- */
+.askCard {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background: var(--glass-strong);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--accent-ring);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+}
+
+.askHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--primary-subtle);
+  color: var(--primary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+
+.askQuestion {
+  margin: 0;
+  padding: 10px 12px 2px;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.askItem + .askItem {
+  border-top: 1px dashed var(--border-light);
+  margin-top: 8px;
+}
+
+.askInput {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 8px 12px 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 32px;
+}
+
+.askInput:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.askInput:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.askOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.askOptionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  transition: all var(--transition-fast);
+}
+
+.askOptionBtn:hover:not(:disabled) {
+  border-color: var(--accent-ring);
+  color: var(--primary);
+  background: var(--primary-subtle);
+}
+
+.askOptionBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.askOptionBtnActive {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-subtle);
+  font-weight: 600;
+}
+
+.askSubmitBtn {
+  margin: 0 12px 12px;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  color: var(--text-on-primary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  transition: all var(--transition-fast);
+}
+
+.askSubmitBtn:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--primary-hover), var(--accent-2));
+}
+
+.askSubmitBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.askHint {
+  margin: 0;
+  padding: 6px 12px 12px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
 }
 
 /* ---------- 错误提示 ---------- */

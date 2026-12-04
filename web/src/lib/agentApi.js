@@ -5,8 +5,8 @@
  * 事件：
  * - progress:    { message }                     进度提示
  * - tool_start:  { id, name, label, arguments }  工具开始
- * - tool_result: { id, name, label, success, needsConfirmation, summary } 工具结束
- * - final:       { type, content }               最终回复
+ * - tool_result: { id, name, label, success, needsConfirmation, summary, askUser? } 工具结束
+ * - final:       { type, content, askUser? }   最终回复（type 为 'ask_user' 时 askUser 含结构化问题）
  * - done:        {}                              流结束
  * - error:       { error }                       错误
  */

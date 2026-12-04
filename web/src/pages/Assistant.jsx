@@ -42,6 +42,109 @@ function StepStatus({ status }) {
   return <span className={styles.statusDone}>完成</span>;
 }
 
+/**
+ * Agent 提问卡片：展示问题与候选项，支持单选 / 多选 / 自由输入
+ * 用户作答后作为新的用户消息发送，Agent 据此继续执行
+ */
+function AskUserCard({ askUser, disabled, onAnswer }) {
+  const question = askUser.question || '';
+  const options = Array.isArray(askUser.options) ? askUser.options : [];
+  const multi = !!askUser.multi_select;
+  const [selected, setSelected] = useState(() => new Set());
+  const [custom, setCustom] = useState('');
+
+  function toggle(index) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (multi) {
+        if (next.has(index)) next.delete(index);
+        else next.add(index);
+      } else {
+        if (next.has(index)) next.clear();
+        else { next.clear(); next.add(index); }
+      }
+      return next;
+    });
+  }
+
+  function submit(preset) {
+    let answer = preset;
+    if (answer === undefined) {
+      if (options.length > 0) {
+        if (selected.size === 0) return;
+        answer = Array.from(selected)
+          .sort((a, b) => a - b)
+          .map((i) => options[i])
+          .join('；');
+      } else {
+        answer = custom.trim();
+      }
+    }
+    if (!answer) return;
+    onAnswer(answer);
+  }
+
+  return (
+    <div className={styles.askCard}>
+      <div className={styles.askTitle}>
+        <Icon name="helpCircle" size={15} />
+        需要你的补充
+      </div>
+      <div className={styles.askQuestion}>{question}</div>
+
+      {options.length > 0 && (
+        <div className={styles.askOptions}>
+          {options.map((option, index) => {
+            const active = selected.has(index);
+            return (
+              <button
+                key={option}
+                type="button"
+                className={active ? `${styles.askOption} ${styles.askOptionActive}` : styles.askOption}
+                onClick={() => {
+                  if (multi) toggle(index);
+                  else submit(option);
+                }}
+                disabled={disabled}
+              >
+                <span className={styles.askOptionIndex}>{multi ? (active ? '✓' : '') : index + 1}</span>
+                {option}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className={styles.askFooter}>
+        <input
+          className={styles.askInput}
+          value={custom}
+          placeholder={options.length > 0 ? '也可以直接输入你的回答…' : '请输入你的回答…'}
+          onChange={(e) => setCustom(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          disabled={disabled}
+        />
+        {(options.length === 0 || multi || custom.trim()) && (
+          <Button size="sm" icon="send" onClick={() => submit()} disabled={disabled}>
+            回答
+          </Button>
+        )}
+      </div>
+
+      {multi && selected.size > 0 && (
+        <Button size="sm" variant="outline" onClick={() => submit()} disabled={disabled}>
+          提交所选（{selected.size} 项）
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function ToolSteps({ steps }) {
   if (!steps || steps.length === 0) return null;
 
@@ -177,6 +280,7 @@ export default function AssistantPage() {
             updateLast((last) => ({
               ...last,
               content: data.content || '',
+              askUser: data.askUser || null,
               pending: false,
               progress: '',
             }));
@@ -288,6 +392,14 @@ export default function AssistantPage() {
                     )}
 
                     {msg.content && <div className={styles.agentText}>{msg.content}</div>}
+
+                    {!msg.pending && msg.askUser && (
+                      <AskUserCard
+                        askUser={msg.askUser}
+                        disabled={streaming}
+                        onAnswer={handleSend}
+                      />
+                    )}
 
                     {msg.pending && !msg.content && !msg.progress && (
                       <div className={styles.progress}>

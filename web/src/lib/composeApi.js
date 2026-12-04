@@ -151,7 +151,7 @@ export async function extractMemory(messages) {
  * 后端事件格式：
  * - thinking: { content } - 思考内容增量
  * - content:  { content } - 结果内容增量
- * - result:   { type, thinking, parsed?, intro?, questions? } - 最终结构化结果
+ * - result:   { type, thinking, parsed? } - 最终结构化结果（type: 'letter' | 'raw'）
  * - done:     {} - 流结束
  * - error:    { error } - 错误
  *

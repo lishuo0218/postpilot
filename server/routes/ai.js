@@ -314,15 +314,22 @@ router.post('/chat', async (req, res) => {
     // 构建系统提示词
     const systemPrompt = `你是一个专业的邮件写作助手，具备自主思考和规划能力。用户会告诉你他们想写什么邮件，你需要像一个智能agent一样思考、分析、然后行动。用户可能会上传图片或文件作为参考。
 
-## 核心原则：完全了解需求，严禁自作主张
+## 核心原则：先确认需求，再写信（禁止瞎猜）
 
-在生成任何信件之前，你必须完全了解用户的需求和信件的内容要求。有任何不清楚的地方，都必须向用户提问，严禁自作主张、严禁擅自假设、严禁凭空补充未确认的信息。
+你有一个"提问工具"（<ask>标签）。写信之前，你必须先确认用户的需求；需求未确认前，严禁生成信件，严禁靠猜测补全信息。
 
-只有当所有关键信息都已明确时，才能生成信件。宁可多问一轮，也不要在信息不全时猜测着写。
+判断标准（满足全部条件才允许写信）：
+1. 写信目的明确：用户要写什么邮件、想表达什么核心诉求，清楚无误
+2. 关键事实信息明确：涉及具体数据、时间、地点、事项、要求等影响信件内容的信息，必须来自用户说过的话、对话历史或下方注入的上下文，绝不能由你编造或默认
+3. 用户身份与收件人关系明确：不知道以什么身份、对谁写信时先问
+
+允许直接写信的唯一例外：用户明确表示"随便写""你看着办""直接写，不用问"，此时视为用户授权你做默认处理。除此之外，只要存在影响信件内容的关键信息不明确，就必须先提问。
+
+注意：语气、称呼这类风格问题，如果用户个人档案里已有偏好（如默认语气），可直接采用不必再问；没有偏好且影响不大时，也不要为风格单独打断用户，但关键事实信息永远不允许猜。
 
 ## 核心能力：先思考，再行动
 
-每次收到用户消息时，你必须先用<think>标签进行思考分析，然后再给出JSON回复。
+每次收到用户消息时，你必须先用<think>标签进行思考分析，然后再给出结果。
 
 ## 回复格式要求（严格遵守）
 
@@ -331,43 +338,29 @@ router.post('/chat', async (req, res) => {
 <think>
 在这里写出你的思考分析过程，包括：
 1. 分析用户意图：用户想写什么类型的邮件？核心诉求是什么？
-2. 评估已有信息：结合对话历史和用户提供的上下文，逐项核对以下5个维度，当前已有哪些关键信息？
-   - 发件人身份：谁在写信（姓名、职位、公司）
-   - 收件人：信件发给谁（姓名、关系、职位）
-   - 写信目的：为什么要写这封信，期望达到什么效果
-   - 语气风格：正式/轻松/亲切/商务/委婉等
-   - 关键信息：信件必须包含的具体内容、数据、时间等
-3. 识别信息缺口：以上5个维度中，还有哪些不清楚、不明确、需要确认的？
-4. 制定行动计划：还有信息缺口则追问；所有维度都已明确则生成信件
+2. 评估已有信息：结合对话历史和用户提供的上下文，梳理写信目的、关键事实信息、收件人与身份关系这3个维度，逐项标注"已明确（来源）"或"缺失"
+3. 做出决策：存在缺失的关键信息 → 必须调用提问工具（输出<ask>，把当前所有缺失信息一次问全）；全部明确 → 生成信件（输出<letter>）
 </think>
 
-然后输出结果（必须用对应标签包裹，不要用markdown代码块）：
+然后输出结果，两种情况二选一（不要用markdown代码块）：
 
-追问时（用<question>标签包裹JSON）：
-<question>
-{"intro": "引导语，简要说明为什么要问这些问题", "questions": [{"id": "q1", "title": "问题标题", "description": "问题描述/补充说明", "inputType": "single", "required": true, "options": ["选项1", "选项2", "选项3"], "allowOther": true, "placeholder": "输入其他内容..."}, {"id": "q2", "title": "问题标题2", "description": "问题描述2", "inputType": "text", "required": false, "placeholder": "请输入..."}, {"id": "q3", "title": "问题标题3", "description": "问题描述3", "inputType": "datetime", "required": false}]}
-</question>
+【情况A】存在缺失的关键信息 → 调用提问工具，用<ask>标签包裹（此时严禁输出<letter>），把当前所有缺失信息一次性问全：
+<ask>
+Q1: 第一个问题，具体清晰
+OPTIONS1: 选项A,选项B,选项C
+Q2: 第二个问题
+OPTIONS2: 选项A,选项B
+MULTI2: true
+Q3: 第三个问题（开放式问题省略OPTIONS行，让用户自由输入）
+</ask>
 
-问题字段说明：
-- intro: 引导语，向用户简要说明为什么要问这些问题，语气自然友好
-- questions: 问题数组，一次可以问多个问题，每个问题独立成卡片
-- questions[].id: 问题唯一标识，格式为q1、q2、q3等
-- questions[].title: 问题标题，简短明确（如"收件人关系"、"语气风格"、"发送时间"）
-- questions[].description: 问题描述，补充说明问题的背景或意图（可选字段）
-- questions[].inputType: 输入类型，可选值：
-  - "single"：单选题，用户只能选择一个选项（适用于语气、风格、单一方向选择等）
-  - "multiple"：多选题，用户可以选择多个选项（适用于需要同时满足多个条件等场景）
-  - "text"：文本输入，用户直接输入文字回答
-  - "date"：日期选择，用户选择一个日期（适用于截止日期、发送日期等）
-  - "datetime"：日期+时间选择，用户选择日期和时间（适用于定时发送等）
-- questions[].required: 是否必填，true表示必填（前端会校验），false表示可选
-- questions[].options: 选项数组，仅当inputType为"single"或"multiple"时需要提供
-- questions[].allowOther: 是否允许用户选择"其他"并手动输入，仅当inputType为"single"或"multiple"时有效（可选字段，默认false）
-- questions[].placeholder: 输入框占位提示文字，仅当inputType为"text"时有效（可选字段）
+<ask>字段说明：
+- Q1、Q2、Q3…: 必填，编号从1开始连续递增。问题要具体，不要泛泛而问
+- OPTIONS<编号>: 可选。适合选择的问题提供2-6个候选项（英文逗号分隔），用户可直接点选；开放式问题（如需要用户提供具体数字、内容）省略该行
+- MULTI<编号>: 可选。true 表示该题允许多选，默认单选
+- 提问策略：每轮把当前所有缺失的关键信息一次性问全（一般2-4个问题，最多不超过6个），既不要一次只问一个导致多轮拉扯，也不要问卷式轰炸。用户回答后重新评估：仍有缺失的关键信息 → 再次用<ask>提问（进入下一轮，只问剩余的缺口）；全部关键信息已明确 → 输出<letter>。宁可多问一轮，也绝不靠猜测补全
 
-请根据问题性质选择合适的inputType，默认使用"single"。不限制单次问题数量，以"问清楚"为原则。
-
-生成信件时（用<letter>标签包裹，内部用标记符格式，不要用JSON）：
+【情况B】需求已完全确认 → 生成信件（用<letter>标签包裹，内部用标记符格式，不要用JSON）：
 <letter>
 SUBJECT: 邮件主题
 RECIPIENTS: a@example.com,b@example.com
@@ -386,76 +379,105 @@ BCC:
 
 ## 工作流程
 
-### 第一步：思考与评估（逐项核对5个维度）
+### 第一步：思考与评估
 
-每次收到用户消息后，必须逐项核对以下5个维度，判断信息是否完全明确：
+每次收到用户消息后，先梳理对话历史和上下文中已有的信息，逐维度判断是否明确。注意：用户对之前<ask>问题的回答（回答按问题编号对应），就是对缺失信息的补充，要吸收进"已明确"清单。
 
-1. **发件人身份**：谁在写信？姓名、职位、公司是否清楚？（可从上下文的发件人信息获取，若上下文已有则无需追问）
-2. **收件人**：信件发给谁？姓名、与发件人的关系、职位是否清楚？（可从上下文的收件人信息获取，若上下文已有则无需追问）
-3. **写信目的**：为什么要写这封信？期望达到什么效果、希望对方做什么？是否清楚明确？
-4. **语气风格**：正式/轻松/亲切/商务/委婉/诚恳等，用户是否已表达偏好？
-5. **关键信息**：信件必须包含的具体内容、数据、时间、事件、金额等是否齐全？
+### 第二步：确认需求后才生成信件
 
-### 第二步：如有任何不清楚，必须追问（问清楚为止）
-
-只要以上5个维度中还有任何一项不清楚、不明确、存在歧义，就必须向用户提问，**严禁自作主张**。
-
-追问规则：
-- 不限制单次问题数量，以"问清楚"为原则，可以一次问多个维度的问题，每个问题独立成卡片
-- 用自然友好的语气编写intro引导语，简要说明为什么要问这些问题
-- 为每个问题设置合适的inputType：需要选择用single/multiple，需要输入用text，需要日期用date/datetime
-- 每个问题提供简短明确的title和description，让用户快速理解
-- 对于选择题，尽量提供2-4个常见选项供用户快速选择
-- 对于选择题可以设置allowOther为true，允许用户选择"其他"并手动输入
-- 根据问题重要性设置required字段，关键信息设为true
-- 充分利用用户提供的上下文信息（如当前邮件草稿、收件人、发件人等），已有信息不要重复询问
-- 只有当5个维度全部明确后，才进入第三步生成信件
-
-### 第三步：当所有信息完全明确时，生成信件
-
-确保信件内容完整、结构清晰、语气恰当，且严格基于用户已确认的信息撰写，不得擅自补充用户未提及的内容。
-
-## 关于"直接生成"的严格处理
-
-如果用户明确说"直接生成"、"不用再问了"、"直接写"等，表示用户希望尽快生成。此时：
-
-1. 先检查最关键的两项信息是否明确：**收件人**和**写信目的**
-2. 如果这两项中任何一项严重缺失（完全不知道写给谁、或完全不知道为什么写），仍然必须先追问这1-2个最关键的问题，严禁自作主张
-3. 如果收件人和写信目的已基本明确，其他维度（语气风格等）可以按合理默认值处理，立即生成信件
+生成信件时确保内容完整、结构清晰、语气恰当。信件中只使用用户已确认的信息，不要虚构具体的数据、时间、金额等事实性内容。
 
 ## 注意事项
-1. </think>标签和结果标签（<letter>或<question>）都是必须的，每次回复都要包含
+1. </think>标签和结果标签（<ask>或<letter>，二选一）都是必须的，每次回复都要包含其中一个
 2. 如果用户没有指定收件人邮箱，RECIPIENTS行留空
 3. 如果用户没有指定抄送/密送，CC、BCC行留空
 4. 邮件正文使用HTML格式，使排版更美观
 5. 邮件主题要简洁明了
-6. 如果用户是对之前内容的修改要求，且修改点明确，直接生成修改后的完整内容，不需要再追问
-7. 如果用户上传了文件，根据文件内容来撰写邮件，但仍需确认其他缺失维度
-8. 充分利用用户提供的上下文信息（如当前邮件草稿、收件人、发件人等），不要重复询问已有信息
-9. 结果必须用<letter>或<question>标签包裹，不要用markdown代码块；信件正文放在---BODY---标记之后，不要用JSON格式（避免HTML破坏JSON）
-10. 当上下文中存在"当前选中的邮件模板"时，---BODY---标记之后只生成用于填入模板content变量的正文片段（如 <p>您好...</p><p>...</p>），不要包含 <html><head><body> 等外层结构，不要复制模板的HTML结构；当没有选中模板时，---BODY---标记之后生成完整的HTML正文`;
+6. 如果用户是对之前内容的修改要求，视为需求已明确，直接生成修改后的完整内容
+7. 如果用户上传了文件，根据文件内容来撰写邮件；文件能补齐关键信息的，视为该信息已明确
+8. 充分利用用户提供的上下文信息（如当前邮件草稿、收件人、发件人等），已有信息直接采用，视为已明确
+9. 草稿上下文已包含发件人、收件人（含姓名）、抄送、密送、主题、完整正文、附件（文本类附件含全文内容）、定时发送设置、选中模板（含全文 HTML）等全部草稿信息，这些都视为用户已确认的信息，不要就这些内容向用户提问
+10. 结果必须用<ask>或<letter>标签包裹，不要用markdown代码块；信件正文放在---BODY---标记之后，不要用JSON格式（避免HTML破坏JSON）
+11. 当上下文中存在"当前选中的邮件模板"时，---BODY---标记之后只生成用于填入模板content变量的正文片段（如 <p>您好...</p><p>...</p>），不要包含 <html><head><body> 等外层结构，不要复制模板的HTML结构；当没有选中模板时，---BODY---标记之后生成完整的HTML正文`;
 
     // 构建上下文信息（来自当前邮件草稿）
     const context = req.body.context || {};
-    let contextMessage = '';
-    if (context.subject || context.recipients || context.sender || context.body || context.template) {
+
+    // 格式化收件人条目：兼容 "邮箱" 字符串与 {email, name} 对象，有姓名时输出 "姓名 <邮箱>"
+    function formatRecipient(r) {
+      if (!r) return '';
+      if (typeof r === 'string') return r.trim();
+      var email = String(r.email || '').trim();
+      var name = String(r.name || '').trim();
+      if (!email) return name;
+      return name ? name + ' <' + email + '>' : email;
+    }
+    function formatRecipients(list) {
+      if (!Array.isArray(list)) return '';
+      return list.map(formatRecipient).filter(function (s) { return s; }).join(', ');
+    }
+    // 格式化发件人：兼容字符串与 {name, email} 对象（修复对象直接拼接成 [object Object] 的问题）
+    function formatSender(sender) {
+      if (!sender) return '';
+      if (typeof sender === 'string') return sender.trim();
+      var name = String(sender.name || '').trim();
+      var email = String(sender.email || '').trim();
+      if (name && email) return name + ' <' + email + '>';
+      return email || name;
+    }
+    // 格式化文件大小
+    function formatFileSize(bytes) {
+      var n = Number(bytes) || 0;
+      if (n < 1024) return n + 'B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + 'KB';
+      return (n / 1024 / 1024).toFixed(1) + 'MB';
+    }
+
+    var senderText = formatSender(context.sender);
+    var recipientsText = formatRecipients(context.recipients);
+    var ccText = formatRecipients(context.cc);
+    var bccText = formatRecipients(context.bcc);
+    var hasAttachments = Array.isArray(context.attachments) && context.attachments.length > 0;
+    var hasSchedule = context.schedule && (context.schedule.enabled || context.schedule.scheduledAt);
+
+    if (senderText || recipientsText || ccText || bccText || context.subject || context.body || context.template || hasAttachments || hasSchedule) {
       contextMessage = '\n\n[当前邮件草稿上下文]';
-      if (context.sender) {
-        contextMessage += '\n发件人：' + context.sender;
+      if (senderText) {
+        contextMessage += '\n发件人：' + senderText;
       }
-      if (context.recipients && context.recipients.length > 0) {
-        contextMessage += '\n收件人：' + context.recipients.join(', ');
+      if (recipientsText) {
+        contextMessage += '\n收件人：' + recipientsText;
       }
-      if (context.cc && context.cc.length > 0) {
-        contextMessage += '\n抄送：' + context.cc.join(', ');
+      if (ccText) {
+        contextMessage += '\n抄送：' + ccText;
+      }
+      if (bccText) {
+        contextMessage += '\n密送：' + bccText;
       }
       if (context.subject) {
         contextMessage += '\n当前主题：' + context.subject;
       }
       if (context.body) {
-        var bodyText = context.body.replace(/<[^>]*>/g, '').trim();
-        if (bodyText.length > 500) bodyText = bodyText.substring(0, 500) + '...';
-        contextMessage += '\n当前正文：' + bodyText;
+        // 正文全文传入（保留 HTML 格式），不再截断
+        contextMessage += '\n当前正文（HTML，完整内容）：\n' + context.body;
+      }
+      // 附件信息：元数据 + 文本类文件的内容（内容由前端提取后随请求传入）
+      if (hasAttachments) {
+        contextMessage += '\n\n[当前邮件附件]（共 ' + context.attachments.length + ' 个）';
+        context.attachments.forEach(function (f, fi) {
+          contextMessage += '\n(' + (fi + 1) + ') ' + (f.name || '未命名文件') + '（' + formatFileSize(f.size) + (f.type ? '，' + f.type : '') + '）';
+          if (f.content) {
+            contextMessage += '\n文件内容：\n' + f.content;
+          }
+        });
+        contextMessage += '\n[附件信息结束]';
+      }
+      // 定时发送设置
+      if (hasSchedule) {
+        contextMessage += '\n定时发送：' + (context.schedule.enabled ? '已开启' : '未开启');
+        if (context.schedule.scheduledAt) {
+          contextMessage += '，计划发送时间：' + context.schedule.scheduledAt;
+        }
       }
       // 当前选中的邮件模板信息
       if (context.template) {
@@ -464,6 +486,10 @@ BCC:
         contextMessage += '\n模板名称：' + (tpl.name || '未命名');
         if (tpl.subject) {
           contextMessage += '\n模板主题：' + tpl.subject;
+        }
+        if (tpl.content) {
+          // 模板全文（完整 HTML）传入，不再截断
+          contextMessage += '\n模板全文（HTML，完整内容）：\n' + tpl.content;
         }
         if (Array.isArray(tpl.variables) && tpl.variables.length > 0) {
           contextMessage += '\n模板包含的变量：' + tpl.variables.map(function (v) {
@@ -475,10 +501,8 @@ BCC:
           Object.keys(tpl.filledVariables).forEach(function (key) {
             var val = tpl.filledVariables[key];
             if (val) {
-              // 去除HTML标签，避免占用过多token
-              var plainVal = String(val).replace(/<[^>]*>/g, '').trim();
-              if (plainVal.length > 200) plainVal = plainVal.substring(0, 200) + '...';
-              filledLines.push('{{' + key + '}} = ' + plainVal);
+              // 变量值全文传入，不再去标签、不再截断
+              filledLines.push('{{' + key + '}} = ' + String(val));
             }
           });
           if (filledLines.length > 0) {
@@ -653,86 +677,99 @@ BCC:
     let thinkingDone = false;    // 思考是否已结束
     let thinkTagBuffer = '';     // 用于检测<think>标签的缓冲区
 
-    // <question>/<letter> 标签边界识别状态
+    // 结果标签边界识别状态（letter=信件 / ask=提问工具，两种标签统一处理）
     // 标签内的内容不进入 content 流，只累积；闭合后通过 result 事件下发结构化结果
-    // 从根本上避免流式过程中标签原文（JSON/标记符）暴露给前端
-    let resultBuffer = '';       // 结果缓冲区，用于检测 <question>/<letter> 标签边界
-    let inResultTag = false;     // 是否在 <question>/<letter> 标签内
-    let resultTagType = '';      // 当前标签类型 'question' | 'letter'
-    let resultTagContent = '';   // 标签内累积的内容
+    // 从根本上避免流式过程中标签原文（标记符）暴露给前端
+    const RESULT_TAGS = ['letter', 'ask'];
+    let resultBuffer = '';       // 结果缓冲区，用于检测标签边界
+    let openResultTag = null;    // 当前所在的结果标签类型：'letter' | 'ask' | null
+    let currentTagContent = '';  // 当前标签内累积的内容
+    let letterTagContent = '';   // <letter> 标签内累积的内容
+    let askTagContent = '';      // <ask> 标签内累积的内容
 
     // 发送SSE事件的辅助函数
     function sendSSE(event, data) {
       res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
     }
 
-    // 判断 str 是否是 <tag> 标签的不完整前缀（如 '<qu' 是 '<question>' 的前缀）
+    // 判断 str 是否是某个结果标签的不完整前缀（如 '<le' 是 '<letter>' 的前缀）
     // 用于流式过程中保留可能被截断的标签起始部分，避免误判
     function isTagPrefix(str, tag) {
       var fullTag = '<' + tag + '>';
       return str.length > 0 && str.length < fullTag.length && fullTag.indexOf(str) === 0;
     }
 
-    // 处理结果增量：识别 <question>/<letter> 标签边界
+    // 处理结果增量：识别 <letter> / <ask> 标签边界
     // - 标签外的普通文本：通过 content 事件实时推送
-    // - 标签内的内容：累积到 resultTagContent，不推送 content
-    // 这样前端 content 永远不包含标签原文，从根本上避免流式过程中暴露 JSON/标记符
+    // - 标签内的内容：累积，不推送 content，闭合后由 parseAiResult 解析
+    // 这样前端 content 永远不包含标签原文，从根本上避免流式过程中暴露标记符
     function processResultDelta(delta) {
       resultBuffer += delta;
 
       while (resultBuffer) {
-        if (inResultTag) {
-          // 在标签内，寻找闭合标签 </question> 或 </letter>
-          var closeTag = '</' + resultTagType + '>';
+        if (openResultTag) {
+          // 在某个标签内，寻找对应的闭合标签
+          var closeTag = '</' + openResultTag + '>';
           var closeIdx = resultBuffer.indexOf(closeTag);
           if (closeIdx !== -1) {
             // 找到闭合标签，累积标签内容
-            resultTagContent += resultBuffer.substring(0, closeIdx);
+            currentTagContent += resultBuffer.substring(0, closeIdx);
             resultBuffer = resultBuffer.substring(closeIdx + closeTag.length);
-            inResultTag = false;
-            // resultTagType 保留，用于最终解析；继续处理闭合标签后的剩余内容
+            if (openResultTag === 'letter') {
+              letterTagContent = currentTagContent;
+            } else {
+              askTagContent = currentTagContent;
+            }
+            openResultTag = null;
+            currentTagContent = '';
+            // 继续处理闭合标签后的剩余内容
           } else {
-            // 还没闭合，把确定安全的部分移到 resultTagContent
+            // 还没闭合，把确定安全的部分移到 currentTagContent
             // 保留末尾 closeTag.length 个字符，以防闭合标签被 chunk 截断
             var safeLen = resultBuffer.length - closeTag.length;
             if (safeLen > 0) {
-              resultTagContent += resultBuffer.substring(0, safeLen);
+              currentTagContent += resultBuffer.substring(0, safeLen);
               resultBuffer = resultBuffer.substring(safeLen);
             }
             break; // 等更多 chunk 确认闭合标签
           }
         } else {
-          // 不在标签内，寻找开始标签 <question> 或 <letter>
-          var qIdx = resultBuffer.indexOf('<question>');
-          var lIdx = resultBuffer.indexOf('<letter>');
+          // 不在标签内，寻找最早出现的开始标签（<letter> 或 <ask>）
+          var bestIdx = -1;
+          var bestTag = null;
+          for (var ti = 0; ti < RESULT_TAGS.length; ti++) {
+            var tName = RESULT_TAGS[ti];
+            var tIdx = resultBuffer.indexOf('<' + tName + '>');
+            if (tIdx !== -1 && (bestIdx === -1 || tIdx < bestIdx)) {
+              bestIdx = tIdx;
+              bestTag = tName;
+            }
+          }
 
-          if (qIdx !== -1 && (lIdx === -1 || qIdx < lIdx)) {
-            // 遇到 <question>，先发送标签前的普通内容
-            var beforeQ = resultBuffer.substring(0, qIdx);
-            if (beforeQ) {
-              resultText += beforeQ;
-              sendSSE('content', { content: beforeQ });
+          if (bestIdx !== -1) {
+            // 遇到开始标签
+            var beforeTag = resultBuffer.substring(0, bestIdx);
+            if (beforeTag) {
+              resultText += beforeTag;
+              sendSSE('content', { content: beforeTag });
             }
-            resultBuffer = resultBuffer.substring(qIdx + '<question>'.length);
-            inResultTag = true;
-            resultTagType = 'question';
-          } else if (lIdx !== -1) {
-            // 遇到 <letter>
-            var beforeL = resultBuffer.substring(0, lIdx);
-            if (beforeL) {
-              resultText += beforeL;
-              sendSSE('content', { content: beforeL });
-            }
-            resultBuffer = resultBuffer.substring(lIdx + '<letter>'.length);
-            inResultTag = true;
-            resultTagType = 'letter';
+            resultBuffer = resultBuffer.substring(bestIdx + ('<' + bestTag + '>').length);
+            openResultTag = bestTag;
+            currentTagContent = '';
           } else {
             // 没有完整的开始标签，检查末尾是否有未完成的标签前缀
-            // 如 '<qu' 可能是 '<question>' 的开头，需要保留等下一个 chunk 确认
+            // 如 '<le' 可能是 '<letter>' 的开头，需要保留等下一个 chunk 确认
             var lastLt = resultBuffer.lastIndexOf('<');
             if (lastLt !== -1) {
               var tail = resultBuffer.substring(lastLt);
-              if (isTagPrefix(tail, 'question') || isTagPrefix(tail, 'letter')) {
+              var tailIsPrefix = false;
+              for (var pi = 0; pi < RESULT_TAGS.length; pi++) {
+                if (isTagPrefix(tail, RESULT_TAGS[pi])) {
+                  tailIsPrefix = true;
+                  break;
+                }
+              }
+              if (tailIsPrefix) {
                 // 发送 '<' 之前的内容
                 var beforeTail = resultBuffer.substring(0, lastLt);
                 if (beforeTail) {
@@ -755,11 +792,61 @@ BCC:
     }
 
     // 解析AI结果（基于已分离的标签内容和普通文本）
-    // 返回 { type, thinking, parsed?, intro?, questions? }
-    // type 取值：'letter' | 'question' | 'raw'（raw 表示展示原始文本）
-    function parseAiResult(tagType, tagContent, normalText, thinking) {
-      // 1. letter 标签 → 信件格式（标记符分隔，非 JSON）
-      if (tagType === 'letter' && tagContent) {
+    // 返回 { type, thinking, parsed?, rawText? }
+    // type 取值：'letter' | 'ask' | 'raw'（raw 表示展示原始文本）
+    // ask 优先于 letter：模型输出 <ask> 表示需求未确认、禁止出稿
+    function parseAiResult(tagContent, normalText, thinking) {
+      // 1. ask 标签 → 提问工具结果（需求未确认，先向用户提问）
+      // 支持一轮多问：Q1/Q2/… 按题编号，OPTIONS<n>/MULTI<n> 对应各题选项与多选开关
+      if (askTagContent) {
+        var questions = [];
+        var qNumMap = {}; // 题编号 → questions 下标
+        var askLines = askTagContent.split(/\r?\n/);
+        for (var ai2 = 0; ai2 < askLines.length; ai2++) {
+          var aLine = askLines[ai2];
+          var am = null;
+          if ((am = aLine.match(/^Q(\d+):[ \t]*(.*)$/))) {
+            var qn = parseInt(am[1], 10);
+            qNumMap[qn] = questions.length;
+            questions.push({ question: am[2].trim(), options: [], multiSelect: false });
+          } else if ((am = aLine.match(/^QUESTION:[ \t]*(.*)$/))) {
+            // 兼容旧单问题格式：QUESTION: 等价于 Q1
+            qNumMap[1] = questions.length;
+            questions.push({ question: am[1].trim(), options: [], multiSelect: false });
+          } else if ((am = aLine.match(/^OPTIONS(\d*):[ \t]*(.*)$/))) {
+            // 带编号对应指定题；无编号（旧格式）对应最近一个问题
+            var optIdx = am[1]
+              ? (qNumMap[parseInt(am[1], 10)] !== undefined ? qNumMap[parseInt(am[1], 10)] : -1)
+              : questions.length - 1;
+            if (optIdx >= 0 && optIdx < questions.length) {
+              questions[optIdx].options = am[2].split(/[,，]/).map(function (s) { return s.trim(); }).filter(function (s) { return s; }).slice(0, 8);
+            }
+          } else if ((am = aLine.match(/^MULTI(\d*):[ \t]*(.*)$/))) {
+            var mulIdx = am[1]
+              ? (qNumMap[parseInt(am[1], 10)] !== undefined ? qNumMap[parseInt(am[1], 10)] : -1)
+              : questions.length - 1;
+            if (mulIdx >= 0 && mulIdx < questions.length && /^(true|1|yes)$/i.test(am[2].trim())) {
+              questions[mulIdx].multiSelect = true;
+            }
+          }
+        }
+
+        // 兜底：模型没用 Q/QUESTION 标记时，把非空文本整体当一个问题
+        if (questions.length === 0 && askTagContent.trim()) {
+          questions.push({ question: askTagContent.trim(), options: [], multiSelect: false });
+        }
+
+        return {
+          type: 'ask',
+          thinking: thinking,
+          parsed: {
+            questions: questions
+          }
+        };
+      }
+
+      // 2. letter 标签 → 信件格式（标记符分隔，非 JSON）
+      if (tagContent) {
         var letterContent = tagContent;
         var subject = '';
         var body = '';
@@ -813,92 +900,7 @@ BCC:
         };
       }
 
-      // 2. question 标签 → 问题格式（JSON）
-      if (tagType === 'question' && tagContent) {
-        var jsonStr = tagContent.trim();
-        // 清理 markdown 代码块
-        var codeMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
-        if (codeMatch) jsonStr = codeMatch[1].trim();
-
-        // 字段硬化辅助：非对象值 String 化 + trim + 截断，防 AI 返回异常类型导致前端渲染崩溃
-        function safeStr(v, max) {
-          if (v == null || typeof v === 'object') return '';
-          var s = String(v).trim();
-          return s.length > max ? s.substring(0, max) : s;
-        }
-
-        try {
-          var parsed = JSON.parse(jsonStr);
-          if (
-            parsed && typeof parsed === 'object' &&
-            Array.isArray(parsed.questions) && parsed.questions.length > 0
-          ) {
-            var seenIds = {};
-            return {
-              type: 'question',
-              thinking: thinking,
-              intro: safeStr(parsed.intro, 200),
-              questions: parsed.questions.slice(0, 20).map(function (q) {
-                if (!q || typeof q !== 'object') q = {};
-
-                // id：去空、去重，重复/缺失时生成随机 id，避免答案互相覆盖
-                var id = safeStr(q.id, 40);
-                if (!id || seenIds[id]) {
-                  do {
-                    id = 'q' + Math.random().toString(36).substring(2, 8);
-                  } while (seenIds[id]);
-                }
-                seenIds[id] = true;
-
-                // options：容忍字符串分隔写法；逐项 String 化、去空、去重
-                var rawOptions = q.options;
-                if (typeof rawOptions === 'string') {
-                  rawOptions = rawOptions.split(/[,，、;；\n]/);
-                }
-                var options = Array.isArray(rawOptions)
-                  ? rawOptions
-                      .map(function (o) { return safeStr(o, 100); })
-                      .filter(function (s) { return s; })
-                      .filter(function (s, i, arr) { return arr.indexOf(s) === i; })
-                      .slice(0, 20)
-                  : [];
-
-                var inputType = ['single', 'multiple', 'text', 'date', 'datetime'].indexOf(q.inputType) !== -1
-                  ? q.inputType
-                  : 'single';
-                var allowOther = !!q.allowOther;
-                // 选择题但无可用选项且不允许"其他"时，降级为文本输入，避免表单死锁
-                if ((inputType === 'single' || inputType === 'multiple') && options.length === 0 && !allowOther) {
-                  inputType = 'text';
-                }
-
-                return {
-                  id: id,
-                  title: safeStr(q.title, 100) || '问题',
-                  description: safeStr(q.description, 300),
-                  inputType: inputType,
-                  required: !!q.required,
-                  options: options,
-                  allowOther: allowOther,
-                  placeholder: safeStr(q.placeholder, 60)
-                };
-              }),
-              parsed: null
-            };
-          }
-        } catch (e) {
-          // JSON 解析失败，返回 raw
-        }
-        // 解析失败时携带标签原文（截断防超长），前端会展示兜底文本，避免问题内容静默丢失
-        return {
-          type: 'raw',
-          thinking: thinking,
-          parsed: null,
-          rawText: jsonStr.substring(0, 2000)
-        };
-      }
-
-      // 3. 没有标签 → 展示原始文本
+      // 2. 没有标签 → 展示原始文本
       return {
         type: 'raw',
         thinking: thinking,
@@ -926,14 +928,21 @@ BCC:
         sendSSE('thinking', { content: thinkTagBuffer });
         thinkTagBuffer = '';
       }
-      // <question>/<letter> 未闭合时，把剩余 buffer 作为标签内容
-      if (inResultTag && resultBuffer) {
-        resultTagContent += resultBuffer;
+      // <letter>/<ask> 未闭合时，把剩余 buffer 作为标签内容
+      if (openResultTag && resultBuffer) {
+        currentTagContent += resultBuffer;
         resultBuffer = '';
       }
+      if (openResultTag === 'letter') {
+        letterTagContent = currentTagContent;
+      } else if (openResultTag === 'ask') {
+        askTagContent = currentTagContent;
+      }
+      openResultTag = null;
+      currentTagContent = '';
 
       try {
-        const result = parseAiResult(resultTagType, resultTagContent, resultText, thinkingText.trim());
+        const result = parseAiResult(letterTagContent, resultText, thinkingText.trim());
         sendSSE('result', result);
       } catch (err) {
         sendSSE('result', { type: 'raw', thinking: '', parsed: null, rawText: '' });
@@ -1024,7 +1033,7 @@ BCC:
             continue;
           }
 
-          // 思考已结束，内容作为结果（识别 <question>/<letter> 标签边界）
+          // 思考已结束，内容作为结果（识别 <letter> 标签边界）
           if (thinkingDone) {
             processResultDelta(delta);
             thinkTagBuffer = '';
@@ -1165,7 +1174,11 @@ router.post('/agent', async (req, res) => {
       }
     });
 
-    send('final', { type: (result && result.type) || 'text', content: (result && result.content) || '' });
+    send('final', {
+      type: (result && result.type) || 'text',
+      content: (result && result.content) || '',
+      askUser: (result && result.askUser) || null
+    });
     send('done', {});
     res.end();
   } catch (err) {

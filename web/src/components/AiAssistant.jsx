@@ -7,7 +7,6 @@
  * - SSE 流式输出（思考过程 + 内容增量）
  * - AI 回复内容/思考过程支持 Markdown 渲染（GFM 扩展 + 代码块复制按钮）
  * - 文件上传（图片/PDF/Word/Excel 等）
- * - 追问问题表单（AI 返回 <question> 时动态渲染）
  * - 应用 AI 生成的邮件（一键填充到正文）
  * - 中断生成
  *
@@ -32,25 +31,27 @@ import styles from './AiAssistant.module.css';
 // 单条消息（用户/AI/系统）
 // AI 消息字段：
 //   { role: 'assistant', thinking, content, result, files }
-// result.type: 'letter' | 'question' | 'raw'
+// result.type: 'letter' | 'raw'
 
 /**
- * 创建流式内容过滤器（前端兜底，防止 <question>/<letter> 标签原文泄漏到 content）
+ * 创建流式内容过滤器（前端兜底，防止结果标签原文泄漏到 content）
  *
  * 后端已通过标签边界识别保证标签内容不进入 content 流，此过滤器作为双保险：
- * 一旦后端遗漏，前端状态机仍能拦截标签原文，确保用户永远看不到 JSON/标记符。
+ * 一旦后端遗漏，前端状态机仍能拦截标签原文，确保用户永远看不到标记符。
+ *
+ * 支持的结果标签：<letter>（信件）、<ask>（提问工具）
  *
  * 状态机逻辑：
- * - 不在标签内时：寻找 <question>/<letter> 开始标签；标签前的文本正常输出，
+ * - 不在标签内时：寻找任一结果标签的开始标签；标签前的文本正常输出，
  *   末尾若出现可能是标签前缀的 '<' 片段则保留待下一个 chunk 确认
- * - 在标签内时：寻找闭合标签，标签内内容全部丢弃；保留末尾待确认的闭合标签前缀
+ * - 在标签内时：寻找对应闭合标签，标签内内容全部丢弃；保留末尾待确认的闭合标签前缀
  *
  * @returns {(chunk: string) => string} 过滤函数，返回应显示的干净文本增量
  */
 function createStreamFilter() {
+  const tags = ['letter', 'ask'];
   let buffer = '';
-  let inTag = false;
-  let tagName = '';
+  let openTag = null; // 'letter' | 'ask' | null
 
   function isPrefix(str, tag) {
     const full = '<' + tag + '>';
@@ -62,15 +63,14 @@ function createStreamFilter() {
     let output = '';
 
     while (buffer) {
-      if (inTag) {
-        // 在标签内，寻找闭合标签
-        const close = '</' + tagName + '>';
+      if (openTag) {
+        // 在标签内，寻找对应的闭合标签
+        const close = '</' + openTag + '>';
         const idx = buffer.indexOf(close);
         if (idx !== -1) {
           // 找到闭合标签，丢弃标签内容，继续处理剩余
           buffer = buffer.substring(idx + close.length);
-          inTag = false;
-          tagName = '';
+          openTag = null;
         } else {
           // 还没闭合，保留末尾可能是闭合标签前缀的部分
           const safe = buffer.length - close.length;
@@ -78,26 +78,28 @@ function createStreamFilter() {
           break;
         }
       } else {
-        // 不在标签内，寻找开始标签
-        const qIdx = buffer.indexOf('<question>');
-        const lIdx = buffer.indexOf('<letter>');
+        // 不在标签内，寻找最早出现的开始标签
+        let bestIdx = -1;
+        let bestTag = null;
+        for (const tag of tags) {
+          const i = buffer.indexOf('<' + tag + '>');
+          if (i !== -1 && (bestIdx === -1 || i < bestIdx)) {
+            bestIdx = i;
+            bestTag = tag;
+          }
+        }
 
-        if (qIdx !== -1 && (lIdx === -1 || qIdx < lIdx)) {
-          output += buffer.substring(0, qIdx);
-          buffer = buffer.substring(qIdx + '<question>'.length);
-          inTag = true;
-          tagName = 'question';
-        } else if (lIdx !== -1) {
-          output += buffer.substring(0, lIdx);
-          buffer = buffer.substring(lIdx + '<letter>'.length);
-          inTag = true;
-          tagName = 'letter';
+        if (bestIdx !== -1) {
+          output += buffer.substring(0, bestIdx);
+          buffer = buffer.substring(bestIdx + ('<' + bestTag + '>').length);
+          openTag = bestTag;
         } else {
-          // 检查末尾是否有未完成的标签前缀（如 '<qu'）
+          // 检查末尾是否有未完成的标签前缀（如 '<le'、'<as'）
           const lastLt = buffer.lastIndexOf('<');
           if (lastLt !== -1) {
             const tail = buffer.substring(lastLt);
-            if (isPrefix(tail, 'question') || isPrefix(tail, 'letter')) {
+            const tailIsPrefix = tags.some((tag) => isPrefix(tail, tag));
+            if (tailIsPrefix) {
               output += buffer.substring(0, lastLt);
               buffer = tail;
               break;
@@ -215,6 +217,122 @@ function MarkdownContent({ content }) {
   );
 }
 
+/**
+ * 提问工具结果卡片（result.type === 'ask'）
+ *
+ * AI 需求未确认时通过提问工具向用户发起澄清，支持一轮多个问题、多轮追问：
+ * - 每题带选项：单选点选即选中，多选（multiSelect）可点选多个
+ * - 每题无选项（开放式）：文本输入框自由作答
+ * - 全部题目作答后点"发送回答"，按编号合并为一条用户消息发送
+ *
+ * @param {Object} props
+ * @param {Object} props.result msg.result（type: 'ask'，parsed: { questions: [{ question, options, multiSelect }] }）
+ * @param {boolean} props.answered 用户是否已回答（提交后标记，防止重复提交）
+ * @param {boolean} props.disabled 禁用交互（AI 正在流式回复时）
+ * @param {Function} props.onAnswer (answerText) => void 回答回调
+ */
+function AskCard({ result, answered, disabled, onAnswer }) {
+  const questions = (result.parsed && result.parsed.questions) || [];
+  // answers: 题目下标 → 回答文本（选项题为所选文本、多选以"、"连接；开放题为输入内容）
+  const [answers, setAnswers] = useState({});
+
+  if (!questions.length) return null;
+  const locked = answered || disabled;
+  const answeredCount = questions.filter((q, i) => (answers[i] || '').trim()).length;
+  const allAnswered = answeredCount === questions.length;
+
+  const selectedOf = (qi) => (answers[qi] || '').split('、').filter(Boolean);
+
+  const selectOption = (qi, opt) => {
+    setAnswers((prev) => ({ ...prev, [qi]: opt }));
+  };
+
+  const toggleOption = (qi, opt) => {
+    setAnswers((prev) => {
+      const cur = (prev[qi] || '').split('、').filter(Boolean);
+      const next = cur.includes(opt) ? cur.filter((o) => o !== opt) : [...cur, opt];
+      return { ...prev, [qi]: next.join('、') };
+    });
+  };
+
+  const setOpenAnswer = (qi, text) => {
+    setAnswers((prev) => ({ ...prev, [qi]: text }));
+  };
+
+  const submit = () => {
+    const text = questions
+      .map((q, i) => `${i + 1}. ${(answers[i] || '').trim()}`)
+      .join('\n');
+    if (allAnswered) onAnswer(text);
+  };
+
+  return (
+    <div className={styles.askCard}>
+      <div className={styles.askHeader}>
+        <Icon name="info" size={14} />
+        <span>
+          AI 想先和你确认需求（{questions.length} 个问题
+          {answeredCount > 0 ? `，已答 ${answeredCount}/${questions.length}` : ''}）
+        </span>
+      </div>
+      {questions.map((q, qi) => (
+        <div className={styles.askItem} key={qi}>
+          <p className={styles.askQuestion}>
+            {qi + 1}. {q.question}
+          </p>
+          {(q.options || []).length > 0 && (
+            <div className={styles.askOptions}>
+              {q.options.map((opt, oi) => {
+                const selected = selectedOf(qi).includes(opt);
+                return (
+                  <button
+                    key={oi}
+                    type="button"
+                    className={`${styles.askOptionBtn} ${selected ? styles.askOptionBtnActive : ''}`}
+                    disabled={locked}
+                    onClick={() =>
+                      q.multiSelect ? toggleOption(qi, opt) : selectOption(qi, opt)
+                    }
+                  >
+                    {q.multiSelect && (
+                      <Icon name={selected ? 'check' : 'close'} size={12} />
+                    )}
+                    {opt}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {(q.options || []).length === 0 && (
+            <textarea
+              className={styles.askInput}
+              value={answers[qi] || ''}
+              onChange={(e) => setOpenAnswer(qi, e.target.value)}
+              disabled={locked}
+              rows={1}
+              placeholder="请输入你的回答"
+            />
+          )}
+        </div>
+      ))}
+      {!locked && (
+        <button
+          type="button"
+          className={styles.askSubmitBtn}
+          disabled={!allAnswered}
+          onClick={submit}
+          title={allAnswered ? '发送全部回答' : '还有问题未作答'}
+        >
+          发送回答（{answeredCount}/{questions.length}）
+        </button>
+      )}
+      {locked && answered && (
+        <p className={styles.askHint}>已回答，等待 AI 继续...</p>
+      )}
+    </div>
+  );
+}
+
 export function AiAssistant({ open, onClose, onApplyLetter, context }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -313,11 +431,10 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
     setPendingFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // 发送消息
-  // overrideText：由提问表单提交时直接传入答案文本，跳过 input 读取
+  // 发送消息（overrideText 供提问卡片点选选项时直接指定发送内容）
   const handleSend = async (overrideText) => {
     if (sendingRef.current) return; // 同步锁：React state 更新是异步的，双击窗口内靠它拦截
-    const text = (overrideText !== undefined ? overrideText : input).trim();
+    const text = (typeof overrideText === 'string' ? overrideText : input).trim();
     if ((!text && pendingFiles.length === 0) || streaming) return;
     sendingRef.current = true;
 
@@ -340,9 +457,7 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
     };
 
     setMessages((prev) => [...prev, userMessage, aiPlaceholder]);
-    if (overrideText === undefined) {
-      setInput('');
-    }
+    setInput('');
     const sentFiles = pendingFiles;
     setPendingFiles([]);
     setStreaming(true);
@@ -351,16 +466,11 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
     streamFilterRef.current = createStreamFilter();
 
     // 给后端的 messages：不包含占位
-    // assistant 的结构化问题回传给 AI，避免多轮后模型遗忘已问过的问题与选项语义
-    const apiMessages = [...messages, userMessage].map((m) => {
-      let content = m.content || '';
-      if (m.role === 'assistant' && m.result && m.result.type === 'question') {
-        content +=
-          '\n[已向用户提出的问题]\n' +
-          JSON.stringify({ intro: m.result.intro, questions: m.result.questions });
-      }
-      return { role: m.role, content, files: m.files };
-    });
+    const apiMessages = [...messages, userMessage].map((m) => ({
+      role: m.role,
+      content: m.content || '',
+      files: m.files,
+    }));
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -403,7 +513,23 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
             const next = [...prev];
             const last = next[next.length - 1];
             if (last && last.role === 'assistant') {
-              next[next.length - 1] = { ...last, result, streaming: false };
+              const patch = { result, streaming: false };
+              // 提问内容写入消息正文：后续轮次请求会带上对话历史，
+              // 这样 AI 才能对照编号理解用户对每个问题的回答（界面渲染时会隐藏该正文，只显示提问卡片）
+              if (
+                result.type === 'ask' &&
+                result.parsed &&
+                Array.isArray(result.parsed.questions) &&
+                result.parsed.questions.length > 0
+              ) {
+                const summary = result.parsed.questions
+                  .map((q, i) => `${i + 1}. ${q.question}`)
+                  .join('\n');
+                patch.content =
+                  (last.content ? last.content + '\n\n' : '') +
+                  '【AI 需要你确认的问题】\n' + summary;
+              }
+              next[next.length - 1] = { ...last, ...patch };
             }
             return next;
           });
@@ -463,38 +589,23 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
     onApplyLetter?.(letter);
   };
 
-  // 渲染 AI 消息中的"追问问题"表单（分步问答，一次一题）
-  const renderQuestionForm = (msg) => {
-    if (!msg.result || msg.result.type !== 'question') return null;
-    const { intro, questions } = msg.result;
-
-    return (
-      <QuestionForm
-        intro={intro}
-        questions={questions}
-        disabled={streaming}
-        onSubmit={(answers) => {
-          // 把答案拼成文本，直接作为用户消息发送给 AI
-          const tzOffset = -new Date().getTimezoneOffset();
-          const tzSign = tzOffset >= 0 ? '+' : '-';
-          const tzH = String(Math.floor(Math.abs(tzOffset) / 60)).padStart(2, '0');
-          const tzM = String(Math.abs(tzOffset) % 60).padStart(2, '0');
-          const tzLabel = `（用户本地时间 UTC${tzSign}${tzH}:${tzM}）`;
-          const answerText = Object.entries(answers)
-            .map(([id, val]) => {
-              const q = questions.find((x) => x.id === id);
-              let valStr = Array.isArray(val) ? val.join('、') : String(val ?? '');
-              // 日期/时间答案附上时区标注，避免 AI 误判时刻
-              if (q && (q.inputType === 'date' || q.inputType === 'datetime') && valStr) {
-                valStr += tzLabel;
-              }
-              return `${q?.title || id}: ${valStr}`;
-            })
-            .join('\n');
-          handleSend(answerText);
-        }}
-      />
-    );
+  // 提交提问卡片的全部回答：标记该条 AI 消息已回答，并把合并后的回答作为用户消息发送
+  const handleAskAnswer = (msgIndex, answerText) => {
+    setMessages((prev) => {
+      const next = [...prev];
+      const msg = next[msgIndex];
+      if (msg && msg.role === 'assistant' && msg.result && msg.result.parsed) {
+        next[msgIndex] = {
+          ...msg,
+          result: {
+            ...msg.result,
+            parsed: { ...msg.result.parsed, answered: true },
+          },
+        };
+      }
+      return next;
+    });
+    handleSend(answerText);
   };
 
   // 渲染 AI 消息中的"邮件结果"
@@ -585,7 +696,7 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
             <Icon name="sparkles" size={32} />
             <p className={styles.emptyTitle}>让 AI 帮你写邮件</p>
             <p className={styles.emptyHint}>
-              告诉我你想写什么邮件，我会先了解清楚需求再动笔
+              告诉我你想写什么邮件，我会先和你确认需求，再帮你写好
             </p>
             <div className={styles.suggestions}>
               <button
@@ -658,8 +769,9 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
                         </details>
                       )}
 
-                      {/* 内容增量（标签外的引导文本/普通文本，后端已保证不含标签原文） */}
-                      {msg.content && (
+                      {/* 内容增量（标签外的引导文本/普通文本，后端已保证不含标签原文）
+                          提问轮次的正文只用于对话历史携带问题列表，界面由提问卡片展示，此处不再重复渲染 */}
+                      {msg.content && !(msg.result && msg.result.type === 'ask') && (
                         <div className={styles.aiContent}>
                           <MarkdownContent content={msg.content} />
                         </div>
@@ -685,8 +797,15 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
                         </div>
                       )}
 
-                      {/* 追问问题 */}
-                      {msg.result && msg.result.type === 'question' && renderQuestionForm(msg)}
+                      {/* 提问工具结果：AI 需求未确认时向用户发起澄清（支持一轮多问、多轮追问） */}
+                      {msg.result && msg.result.type === 'ask' && (
+                        <AskCard
+                          result={msg.result}
+                          answered={!!(msg.result.parsed && msg.result.parsed.answered)}
+                          disabled={streaming}
+                          onAnswer={(answerText) => handleAskAnswer(index, answerText)}
+                        />
+                      )}
 
                       {/* 邮件结果 */}
                       {msg.result && msg.result.type === 'letter' && renderLetterResult(msg)}
@@ -783,236 +902,10 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
           )}
         </div>
         <p className={styles.footerHint}>
-          Enter 发送 · Shift+Enter 换行 · AI 会先问清楚需求再写
+          Enter 发送 · Shift+Enter 换行
         </p>
       </footer>
       </aside>
-    </div>
-  );
-}
-
-/**
- * 分步问答表单（一次只显示一个问题，回答后自动进入下一题，全部完成自动提交）
- *
- * @param {string} intro 引导语
- * @param {Array} questions 问题数组
- * @param {boolean} [disabled] 外部禁用（AI 回复流式期间锁定，防答案静默丢失）
- * @param {Function} onSubmit 全部回答完成时的回调 (answers) => void
- *   answers: { [questionId]: answer }
- */
-function QuestionForm({ intro, questions, onSubmit, disabled }) {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState({});
-  const [submitted, setSubmitted] = useState(false);
-  const currentQ = questions[currentIndex];
-  const isLast = currentIndex === questions.length - 1;
-  const progress = ((currentIndex + 1) / questions.length) * 100;
-  // 已提交或 AI 正在回复时锁定整个表单，防止重复提交
-  const locked = disabled || submitted;
-
-  const handleAnswer = (answer) => {
-    const newAnswers = { ...answers, [currentQ.id]: answer };
-    setAnswers(newAnswers);
-    if (!isLast) {
-      setCurrentIndex(currentIndex + 1);
-    } else {
-      setSubmitted(true);
-      onSubmit(newAnswers);
-    }
-  };
-
-  const handlePrev = () => {
-    if (currentIndex > 0) setCurrentIndex(currentIndex - 1);
-  };
-
-  return (
-    <div className={styles.questionCard}>
-      {intro && <p className={styles.questionIntro}>{intro}</p>}
-
-      <div className={styles.questionProgress}>
-        <div className={styles.progressTrack}>
-          <div
-            className={styles.progressFill}
-            style={{ width: progress + '%' }}
-          />
-        </div>
-        <span className={styles.progressText}>
-          {currentIndex + 1} / {questions.length}
-        </span>
-      </div>
-
-      <QuestionField
-        key={currentQ.id}
-        question={currentQ}
-        initialAnswer={answers[currentQ.id]}
-        onAnswer={handleAnswer}
-        onPrev={handlePrev}
-        isFirst={currentIndex === 0}
-        isLast={isLast}
-        disabled={locked}
-      />
-
-      {submitted && (
-        <div className={styles.submittedHint}>已完成回答，等待 AI 处理...</div>
-      )}
-    </div>
-  );
-}
-
-/**
- * 单个问题字段组件（分步问答中的单题）
- *
- * @param {Object} question 问题定义
- * @param {*} initialAnswer 初始答案（返回上一题时恢复之前的选择）
- * @param {Function} onAnswer 回答回调 (answer) => void
- * @param {Function} onPrev 返回上一题回调
- * @param {boolean} isFirst 是否第一题（禁用"上一题"按钮）
- * @param {boolean} isLast 是否最后一题（按钮文字变为"提交"）
- * @param {boolean} [disabled] 是否禁用（已提交/AI 回复中时锁定）
- */
-function QuestionField({ question, initialAnswer, onAnswer, onPrev, isFirst, isLast, disabled }) {
-  const [value, setValue] = useState(
-    initialAnswer !== undefined
-      ? initialAnswer
-      : question.inputType === 'multiple'
-        ? []
-        : ''
-  );
-  const [otherText, setOtherText] = useState('');
-
-  // 必填校验："其他"选项要求必须填写文本，防止提交空答案
-  const isEmpty = Array.isArray(value)
-    ? value.length === 0
-    : value === '__other__'
-      ? !otherText.trim()
-      : !value;
-  const canSubmit = !disabled && (!question.required || !isEmpty);
-
-  const handleSubmit = () => {
-    if (!canSubmit) return;
-    let answer = value;
-    if (question.allowOther && value === '__other__') {
-      answer = otherText.trim();
-    }
-    onAnswer(answer);
-  };
-
-  return (
-    <div className={styles.questionField}>
-      <div className={styles.questionTitle}>
-        {question.title}
-        {question.required && <span className={styles.required}>*</span>}
-      </div>
-      {question.description && (
-        <p className={styles.questionDesc}>{question.description}</p>
-      )}
-
-      {(question.inputType === 'single' || question.inputType === 'multiple') && (
-        <div className={styles.options}>
-          {question.options.map((opt) => {
-            const selected =
-              question.inputType === 'single'
-                ? value === opt
-                : Array.isArray(value) && value.includes(opt);
-            return (
-              <button
-                key={opt}
-                type="button"
-                className={`${styles.option} ${selected ? styles.optionSelected : ''}`}
-                disabled={disabled}
-                onClick={() => {
-                  if (question.inputType === 'single') {
-                    setValue(opt);
-                  } else {
-                    setValue((prev) =>
-                      Array.isArray(prev) && prev.includes(opt)
-                        ? prev.filter((v) => v !== opt)
-                        : [...(prev || []), opt]
-                    );
-                  }
-                }}
-              >
-                <span className={styles.optionIndicator}>
-                  {selected && <Icon name="check" size={10} />}
-                </span>
-                {opt}
-              </button>
-            );
-          })}
-          {question.allowOther && (
-            <button
-              type="button"
-              className={`${styles.option} ${value === '__other__' ? styles.optionSelected : ''}`}
-              disabled={disabled}
-              onClick={() => setValue('__other__')}
-            >
-              <span className={styles.optionIndicator}>
-                {value === '__other__' && <Icon name="check" size={10} />}
-              </span>
-              其他
-            </button>
-          )}
-        </div>
-      )}
-
-      {question.allowOther && value === '__other__' && (
-        <input
-          type="text"
-          className={styles.otherInput}
-          placeholder={question.placeholder || '请输入...'}
-          value={otherText}
-          disabled={disabled}
-          onChange={(e) => setOtherText(e.target.value)}
-        />
-      )}
-
-      {question.inputType === 'text' && (
-        <input
-          type="text"
-          className={styles.textInput}
-          placeholder={question.placeholder || '请输入...'}
-          value={value}
-          disabled={disabled}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && canSubmit) {
-              e.preventDefault();
-              handleSubmit();
-            }
-          }}
-        />
-      )}
-
-      {(question.inputType === 'date' || question.inputType === 'datetime') && (
-        <input
-          type={question.inputType === 'datetime' ? 'datetime-local' : 'date'}
-          className={styles.textInput}
-          value={value}
-          disabled={disabled}
-          onChange={(e) => setValue(e.target.value)}
-        />
-      )}
-
-      <div className={styles.questionActions}>
-        <button
-          type="button"
-          className={styles.prevBtn}
-          onClick={onPrev}
-          disabled={disabled || isFirst}
-        >
-          <Icon name="arrowLeft" size={14} />
-          上一题
-        </button>
-        <button
-          type="button"
-          className={styles.submitAnswerBtn}
-          onClick={handleSubmit}
-          disabled={!canSubmit}
-        >
-          {isLast ? '提交' : '下一题'}
-          <Icon name={isLast ? 'check' : 'arrowRight'} size={14} />
-        </button>
-      </div>
     </div>
   );
 }

@@ -339,6 +339,120 @@
   margin-top: 2px;
 }
 
+/* ---------- Agent 提问卡片 ---------- */
+.askCard {
+  margin-top: var(--space-3);
+  padding: var(--space-4);
+  background: linear-gradient(135deg, var(--primary-light, rgba(99, 102, 241, 0.08)) 0%, var(--glass-strong) 100%);
+  border: 1px solid var(--primary, #6366f1);
+  border-radius: var(--radius-md, 10px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.askTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--primary, #6366f1);
+}
+
+.askTitle svg {
+  flex-shrink: 0;
+}
+
+.askQuestion {
+  font-size: var(--fs-base);
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
+.askOptions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.askOption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--glass);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm, 8px);
+  font-size: var(--fs-sm);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+  text-align: left;
+}
+
+.askOption:hover:not(:disabled) {
+  border-color: var(--primary, #6366f1);
+  background: var(--primary-light, rgba(99, 102, 241, 0.08));
+}
+
+.askOptionActive {
+  border-color: var(--primary, #6366f1);
+  background: var(--primary-light, rgba(99, 102, 241, 0.12));
+}
+
+.askOptionActive:hover:not(:disabled) {
+  border-color: var(--primary, #6366f1);
+}
+
+.askOptionIndex {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-tertiary, rgba(0, 0, 0, 0.05));
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.askOptionActive .askOptionIndex {
+  background: var(--primary, #6366f1);
+  color: #fff;
+}
+
+.askFooter {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.askInput {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  background: var(--glass);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm, 8px);
+  font-size: var(--fs-sm);
+  color: var(--text);
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.askInput:focus {
+  border-color: var(--primary, #6366f1);
+}
+
+.askInput::placeholder {
+  color: var(--text-tertiary);
+}
+
 /* ---------- 输入区 ---------- */
 .composer {
   flex-shrink: 0;

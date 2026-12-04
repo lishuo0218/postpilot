@@ -301,7 +301,7 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'send_email',
-      description: '发送邮件。如果收件人是中文名字而非邮箱，系统会尝试从通讯录匹配。如果用户未提供完整信息，不要调用此工具，而是直接询问用户。',
+      description: '发送邮件。如果收件人是中文名字而非邮箱，系统会尝试从通讯录匹配。如果用户未提供完整信息，不要调用此工具，而是调用 ask_user 工具向用户询问。',
       parameters: {
         type: 'object',
         properties: {
@@ -549,6 +549,33 @@ const TOOLS = [
           }
         },
         required: ['reminder_id']
+      }
+    }
+  },
+  // ---- 交互工具：向用户提问 ----
+  {
+    type: 'function',
+    function: {
+      name: 'ask_user',
+      description: '当用户需求不明确、信息缺失或有多种理解时，向用户提出一个问题以澄清需求。可以提供候选项供用户快速选择，也支持开放式提问。一次只问一个问题，只询问影响任务执行的关键信息；信息足够时不要使用此工具。',
+      parameters: {
+        type: 'object',
+        properties: {
+          question: {
+            type: 'string',
+            description: '要向用户提出的问题，应清晰具体，如「这封邮件希望用什么语气？」'
+          },
+          options: {
+            type: 'array',
+            items: { type: 'string' },
+            description: '可选的候选项列表。提供后用户可直接点选；不提供则为开放式提问，由用户自由输入回答'
+          },
+          multi_select: {
+            type: 'boolean',
+            description: '是否允许多选，默认 false（单选）。仅在提供 options 时有效'
+          }
+        },
+        required: ['question']
       }
     }
   }
@@ -1302,6 +1329,8 @@ const TOOL_HANDLERS = {
     }
   },
 
+  // ---- 提醒工具（删除） ----
+
   async delete_reminder(userId, params) {
     const reminderId = parseInt(params.reminder_id);
     if (!reminderId) {
@@ -1325,8 +1354,50 @@ const TOOL_HANDLERS = {
       }
       return { success: false, error: '删除提醒失败：' + err.message };
     }
+  },
+
+  async ask_user(userId, params) {
+    const question = String(params.question || '').trim();
+    if (!question) {
+      return { success: false, error: '问题内容不能为空' };
+    }
+
+    // 规范化候选项：去空白、去重、最多 8 个，并生成编号（企业微信端按编号回复）
+    let options = [];
+    if (Array.isArray(params.options)) {
+      params.options.forEach(function (o) {
+        const s = String(o == null ? '' : o).trim();
+        if (s && options.indexOf(s) === -1) options.push(s);
+      });
+      options = options.slice(0, 8);
+    }
+    const multiSelect = !!params.multi_select && options.length > 0;
+
+    return {
+      success: true,
+      question: question,
+      options: options,
+      multi_select: multiSelect,
+      // 纯文本形式：企业微信等无交互能力的渠道直接发送该文本
+      text: buildAskUserText(question, options, multiSelect),
+      message: '已向用户提出问题，请等待用户回答后继续。'
+    };
   }
 };
+
+// 生成提问的纯文本形式（带编号选项），供企业微信等纯文本渠道使用
+function buildAskUserText(question, options, multiSelect) {
+  let text = '【需要你补充信息】\n' + question;
+  if (options.length > 0) {
+    text += '\n\n' + options.map(function (o, i) { return (i + 1) + '. ' + o; }).join('\n');
+    text += '\n\n' + (multiSelect
+      ? '请回复编号（可多选，用逗号分隔，如「1,3」），也可以直接输入你的回答'
+      : '请回复编号（如「1」），也可以直接输入你的回答');
+  } else {
+    text += '\n\n请直接回复你的回答';
+  }
+  return text;
+}
 
 // ====== 系统提示词 ======
 
@@ -1346,11 +1417,12 @@ function buildSystemPrompt(context) {
 - 信息查询：天气、网页搜索、时间日期
 - 数学计算：执行数学表达式计算
 - 通讯录查询：搜索联系人信息
+- 澄清需求：当需求不明确时，调用 ask_user 工具向用户提问
 
 工作原则：
 1. 优先使用工具获取实时数据，不要猜测
 2. 对于危险操作（删除邮件、转发邮件、发送邮件），必须先告知用户具体内容和风险，等待用户回复确认后再执行
-3. 如果用户需求不明确，主动询问而不是猜测
+3. 如果用户需求不明确，不要猜测，也不要在正文里直接发问，而是调用 ask_user 工具向用户提问（一次只问一个关键问题，能给出候选项时尽量提供 options）；信息足够时不要提问，直接执行
 4. 可以一次调用多个工具来提高效率
 5. 如果工具返回 needs_confirmation，把其中的 message 原样转达给用户并结束本轮回复，等待用户下一条消息，不要在同一轮里再次调用该工具。confirmed 参数由服务端根据用户的确认自动注入，你传入的值会被忽略，绝不要代替用户确认
 
@@ -1512,7 +1584,8 @@ async function gateDangerousTool(userId, toolName, toolArgs, userConfirmed) {
  * @param {Array} context.recentEmails - 最近邮件列表
  * @param {number} context.unreadCount - 未读邮件数
  * @param {Function} context.replyFn - 回复函数（用于发送进度提示）
- * @returns {Promise<{type: string, content: string}>}
+ * @returns {Promise<{type: string, content: string, askUser?: Object}>}
+ *   type: 'text' 普通回复 | 'ask_user' 已向用户提问（content 为纯文本问题，askUser 为结构化数据）
  */
 async function runAgentLoop(userId, userMessage, context) {
   const aiConfig = await getAiConfig(userId);
@@ -1660,9 +1733,15 @@ async function runAgentLoop(userId, userMessage, context) {
               label: getToolDescription(toolName),
               success: !(result && result.success === false),
               needsConfirmation: !!(result && result.needs_confirmation),
-              summary: summarizeToolResult(result)
+              summary: summarizeToolResult(result),
+              askUser: toolName === 'ask_user' && result && result.success ? result : null
             });
           } catch (err) {}
+        }
+
+        // ask_user：问题已送达用户，本轮到此为止，等待用户下一条消息再继续
+        if (toolName === 'ask_user' && result && result.success) {
+          return { type: 'ask_user', content: result.text, askUser: result };
         }
 
         // 将工具结果喂回AI
@@ -1762,7 +1841,8 @@ function getToolDescription(toolName) {
     'web_search': '搜索网页',
     'set_reminder': '设置提醒',
     'list_reminders': '查看提醒列表',
-    'delete_reminder': '删除提醒'
+    'delete_reminder': '删除提醒',
+    'ask_user': '向用户提问'
   };
   return descMap[toolName] || toolName;
 }
