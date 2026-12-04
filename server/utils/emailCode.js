@@ -11,7 +11,8 @@ class EmailCodeUtil {
    * 生成6位数字验证码
    */
   static generateCode() {
-    return String(Math.floor(100000 + Math.random() * 900000));
+    // CSPRNG：验证码必须不可预测（Math.random 不是密码学安全的）
+    return String(crypto.randomInt(100000, 1000000));
   }
 
   /**

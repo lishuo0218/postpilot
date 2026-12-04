@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { pool } = require('../config/database');
 const { authMiddleware } = require('../middleware/auth');
 const { getSignSecret } = require('../utils/signSecret');
+const { timingSafeEqualStr } = require('../utils/safeCompare');
 
 const router = express.Router();
 
@@ -76,7 +77,7 @@ function verifySignWithUser(emailId, userId, sign) {
   const hmac = crypto.createHmac('sha256', secret);
   hmac.update(payload);
   const expectedSig = hmac.digest('hex');
-  return sigHex === expectedSig;
+  return timingSafeEqualStr(sigHex, expectedSig);
 }
 
 // 公开接口：获取邮件详情（需要 sign 校验，但仍需登录）

@@ -86,7 +86,8 @@ class TotpUtil {
     for (let i = 0; i < 10; i++) {
       let code = '';
       for (let j = 0; j < 8; j++) {
-        code += chars.charAt(Math.floor(Math.random() * chars.length));
+        // CSPRNG：备份码必须不可预测（Math.random 不是密码学安全的）
+        code += chars.charAt(crypto.randomInt(chars.length));
       }
       plainCodes.push(code);
       // 使用SHA-256哈希存储

@@ -1,8 +1,18 @@
 const express = require('express');
 const crypto = require('crypto');
 const { handleWecomMessage } = require('../utils/wecomBot');
+const { timingSafeEqualStr } = require('../utils/safeCompare');
 
 const router = express.Router();
+
+// 回调时间戳新鲜度窗口：签名本身不含时效性，若不校验 timestamp，被抓取的历史回调可被原样重放。
+// 企业微信重试在数秒内完成，15 分钟窗口足以容忍两端时钟偏差。
+const CALLBACK_MAX_SKEW_SECONDS = 15 * 60;
+function isFreshTimestamp(timestamp) {
+  const ts = parseInt(timestamp, 10);
+  if (!ts || isNaN(ts)) return false;
+  return Math.abs(Math.floor(Date.now() / 1000) - ts) <= CALLBACK_MAX_SKEW_SECONDS;
+}
 
 // XML body 解析中间件（仅用于POST请求的XML解析）
 router.use(function (req, res, next) {
@@ -24,16 +34,13 @@ router.get('/callback', async (req, res) => {
   try {
     const { msg_signature, timestamp, nonce, echostr } = req.query;
 
-    console.log('[WeCom回调] 收到URL验证请求:', {
-      msg_signature: msg_signature,
-      timestamp: timestamp,
-      nonce: nonce,
-      echostr: echostr ? echostr.substring(0, 20) + '...' : 'empty'
-    });
-
     if (!msg_signature || !timestamp || !nonce || !echostr) {
       console.error('[WeCom回调] 缺少必要参数');
       return res.status(400).send('缺少必要参数');
+    }
+    if (!isFreshTimestamp(timestamp)) {
+      console.error('[WeCom回调] URL验证请求时间戳过期');
+      return res.status(403).send('签名验证失败');
     }
 
     const callbackToken = process.env.WECOM_CALLBACK_TOKEN || '';
@@ -51,13 +58,7 @@ router.get('/callback', async (req, res) => {
 
     // 验证签名：SHA1(sort([token, timestamp, nonce, echostr]))
     const signature = genSignature(callbackToken, timestamp, nonce, echostr);
-    console.log('[WeCom回调] 签名验证:', {
-      calculated: signature,
-      received: msg_signature,
-      match: signature === msg_signature
-    });
-
-    if (signature !== msg_signature) {
+    if (!timingSafeEqualStr(signature, msg_signature)) {
       console.error('[WeCom回调] 签名不匹配');
       return res.status(403).send('签名验证失败');
     }
@@ -69,7 +70,7 @@ router.get('/callback', async (req, res) => {
       return res.status(500).send('解密失败');
     }
 
-    console.log('[WeCom回调] URL验证成功，返回明文:', decrypted.message);
+    console.log('[WeCom回调] URL验证成功');
 
     // 返回明文（不能加引号、不能带bom头、不能带换行符）
     res.setHeader('Content-Type', 'text/plain');
@@ -92,6 +93,11 @@ router.post('/callback', async (req, res) => {
 
     if (!msg_signature || !timestamp || !nonce) {
       return res.status(400).send('缺少必要参数');
+    }
+    // 防重放：拒绝过期时间戳的回调
+    if (!isFreshTimestamp(timestamp)) {
+      console.error('[WeCom回调] 消息时间戳过期，疑似重放');
+      return res.status(403).send('签名验证失败');
     }
 
     const callbackToken = process.env.WECOM_CALLBACK_TOKEN || '';
@@ -116,7 +122,7 @@ router.post('/callback', async (req, res) => {
 
     // 验证签名
     const signature = genSignature(callbackToken, timestamp, nonce, Encrypt);
-    if (signature !== msg_signature) {
+    if (!timingSafeEqualStr(signature, msg_signature)) {
       console.error('[WeCom回调] 消息签名不匹配');
       return res.status(403).send('签名验证失败');
     }
@@ -130,22 +136,17 @@ router.post('/callback', async (req, res) => {
 
     const xmlMsg = decrypted.message;
 
-    // 打印解密后的原始XML，用于排查解析问题
-    console.log('[WeCom回调] 解密后XML:', xmlMsg);
-
-    // 解析XML消息
+    // 解析XML消息（解密后的全文属于用户通信内容，不再整体输出到日志）
     const msgData = parseXmlMsg(xmlMsg);
     if (!msgData) {
-      console.error('[WeCom回调] XML解析失败:', xmlMsg.substring(0, 200));
+      console.error('[WeCom回调] XML解析失败, 长度:', xmlMsg.length);
       return res.status(400).send('XML解析失败');
     }
-
-    console.log('[WeCom回调] 解析结果:', JSON.stringify(msgData));
 
     console.log('[WeCom回调] 收到用户消息:', {
       fromUser: msgData.FromUserName,
       msgType: msgData.MsgType,
-      content: msgData.Content ? msgData.Content.substring(0, 50) : ''
+      msgId: msgData.MsgId || msgData.CreateTime
     });
 
     // 必须返回 "success" 或空字符串，否则企业微信会重试

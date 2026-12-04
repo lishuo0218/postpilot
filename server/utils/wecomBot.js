@@ -6,6 +6,7 @@ const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 const { syncReadStatusToServer, deleteEmailsFromServer } = require('./inboxSync');
 const { forwardInboxEmail } = require('./autoForward');
 const { runAgentLoop, initReminderTable, startReminderChecker } = require('./agentEngine');
+const { timingSafeEqualStr } = require('./safeCompare');
 
 // 消息签名密钥：与 JWT 密钥分离（未配置 SIGN_SECRET 时回退 JWT_SECRET，兼容存量部署），
 // 启动时强校验，禁止弱默认回退（env 缺失时拒绝启动而非静默降级）
@@ -348,6 +349,12 @@ async function findUserByWechatId(wechatUserId) {
       'SELECT user_id FROM inbox_settings WHERE wecom_to_user = ? AND wecom_push_enabled = 1',
       [wechatUserId]
     );
+    // wecom_to_user 由用户自行填写：若多个用户绑定同一企微账号，指令会落到错误用户的邮箱，
+    // 此时拒绝处理并告警（保存配置时已做唯一性校验，此处兼覆历史数据）
+    if (rows.length > 1) {
+      console.error('[安全告警] 企业微信账号被多个用户绑定，已拒绝处理:', wechatUserId, 'user_ids=', rows.map(function (r) { return r.user_id; }).join(','));
+      return null;
+    }
     return rows.length > 0 ? rows[0].user_id : null;
   } catch (err) {
     console.error('查找企业微信用户失败:', err.message);
@@ -581,7 +588,7 @@ function getFullMessage(msgId, userId, sign) {
   hmac.update(payload);
   const expectedSig = hmac.digest('hex');
 
-  if (sigHex !== expectedSig) {
+  if (!timingSafeEqualStr(sigHex, expectedSig)) {
     return { valid: false, error: '签名无效' };
   }
 

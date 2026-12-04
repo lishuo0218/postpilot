@@ -2,6 +2,7 @@ const { WebSocketServer } = require('ws');
 const cookie = require('cookie');
 const { verifyToken } = require('../utils/jwtUtils');
 const { isUserAllowed } = require('./userAccess');
+const { oidcSidRevoked } = require('../middleware/auth');
 
 // 多用户模式（白名单审批制）：仅 allowed_users 中 status=approved 的用户可建立连接
 // （与 Cookie/Bearer 认证语义一致，拉黑后 30s 内生效）
@@ -47,6 +48,11 @@ function initWebSocket(server) {
         // 验证token类型必须是access
         if (decoded.type !== 'access') {
           ws.close(4003, '无效的令牌类型');
+          return;
+        }
+        // 与 Cookie/Bearer 通道一致：Back-Channel Logout 已撤销的会话不得建立 WS
+        if (decoded.sid && await oidcSidRevoked(decoded.sid)) {
+          ws.close(4003, '登录会话已注销');
           return;
         }
         userId = decoded.id;

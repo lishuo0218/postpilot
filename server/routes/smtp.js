@@ -363,6 +363,18 @@ router.post('/wecom-push/settings', async (req, res) => {
     const toUserVal = (wecom_to_user || '').trim() || null;
     const aiModelVal = (wecom_ai_model || '').trim() || null;
 
+    // wecom_to_user 是回调时反查用户的唯一键（findUserByWechatId），不允许跨用户重复绑定，
+    // 否则一个企微账号发来的指令会操作另一个用户的邮箱
+    if (toUserVal) {
+      const [dup] = await pool.query(
+        'SELECT user_id FROM inbox_settings WHERE wecom_to_user = ? AND user_id <> ? LIMIT 1',
+        [toUserVal, req.user.id]
+      );
+      if (dup.length > 0) {
+        return res.status(409).json({ error: '该企业微信账号已被其他用户绑定，如有疑问请联系管理员' });
+      }
+    }
+
     // 如果传了新的 corp_secret，则加密后保存
     if (wecom_corp_secret && wecom_corp_secret.trim()) {
       const { encrypted, iv } = encrypt(wecom_corp_secret.trim());

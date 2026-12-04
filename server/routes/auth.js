@@ -60,17 +60,30 @@ async function getOidcSigningKey(kid) {
 // （旧 SSO 链路已随统一认证硬下线移除，auth_mode 开关机制同步退役；登录固定走 OIDC 链路）
 
 // OIDC 失败页（固定状态码不重定向，防登录回环）
+// HTML 实体转义：所有拼入响应页面的动态字符串（IdP error_description、显示名等）必须经过此函数
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function sendOidcError(res, status, title, message) {
   const color = status === 429 ? '#f39c12' : '#e74c3c';
+  // message 可能来自查询参数（IdP 回传），必须转义，防止反射型 HTML 注入（<meta refresh> 跳转 / 钓鱼样式）
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
   res.status(status).send(`
     <!DOCTYPE html>
-    <html><head><meta charset="utf-8"><title>${title}</title>
+    <html><head><meta charset="utf-8"><title>${safeTitle}</title>
     <style>body{font-family:system-ui;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5;color:#333}
     .card{text-align:center;padding:40px;background:#fff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);max-width:400px}
     h1{font-size:48px;margin:0;color:${color}}h2{font-size:18px;margin:12px 0}
     p{color:#666;font-size:14px;margin:8px 0}a{color:#3498db;text-decoration:none}a:hover{text-decoration:underline}</style></head>
-    <body><div class="card"><h1>${status}</h1><h2>${title}</h2>
-    <p>${message}</p>
+    <body><div class="card"><h1>${status}</h1><h2>${safeTitle}</h2>
+    <p>${safeMessage}</p>
     <p><a href="${AUTH_SERVICE_URL}/index.html">返回首页</a></p></div></body></html>
   `);
 }
@@ -78,6 +91,7 @@ function sendOidcError(res, status, title, message) {
 // 等待审批页：自动轮询（meta refresh 重新走 OIDC 静默登录 → 回调复查白名单状态），
 // 管理员批准后下一轮轮询即自动进入系统；不使用内联脚本，规避 CSP nonce 要求
 function sendPendingPage(res, displayName) {
+  const safeName = escapeHtml(displayName); // IdP 返回的显示名不可信
   res.status(403).send(`
     <!DOCTYPE html>
     <html><head><meta charset="utf-8">
@@ -90,7 +104,7 @@ function sendPendingPage(res, displayName) {
     .spin{display:inline-block;width:14px;height:14px;border:2px solid #ddd;border-top-color:#3498db;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:6px}
     @keyframes s{to{transform:rotate(360deg)}}</style></head>
     <body><div class="card"><div class="icon">&#9203;</div><h2>等待管理员审批</h2>
-    <p>账号 <b>${displayName}</b> 已提交访问申请，</p>
+    <p>账号 <b>${safeName}</b> 已提交访问申请，</p>
     <p>请通知管理员在「用户管理」中批准后即可进入系统。</p>
     <p class="meta"><span class="spin"></span>每 20 秒自动重试，批准后将自动进入</p></div></body></html>
   `);
@@ -465,15 +479,15 @@ router.post('/refresh', async (req, res) => {
     }
 
     // 审计 C-1 修复：role/nickname/email 优先取 refresh 载荷（新签发的 refresh 已补齐），
-    // 存量旧 refresh（无这些字段）回退 'admin' —— 多用户白名单校验已前置保证
-    // 能通过刷新的均为 approved 用户，回退语义安全；7 天后旧 refresh 自然淘汰
+    // 存量旧 refresh（无这些字段）回退 'user'（缺省按最低权限处理，不得默认为管理员）；
+    // 管理员判定以 security.js 中固定 user_id=1 为准
     const newAccessToken = jwt.sign(
-      { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'admin', type: 'access', sid: decoded.sid },
+      { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'user', type: 'access', sid: decoded.sid },
       process.env.JWT_SECRET,
       { expiresIn: '24h', issuer: 'post.lishuo.top' }
     );
     const newRefreshToken = jwt.sign(
-      { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'admin', type: 'refresh', sid: decoded.sid },
+      { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'user', type: 'refresh', sid: decoded.sid },
       process.env.JWT_SECRET,
       { expiresIn: '7d', issuer: 'post.lishuo.top' }
     );
@@ -553,7 +567,7 @@ router.get('/check', async (req, res) => {
               // 审计 C-2 修复：补齐 role/nickname/email 回退与 sid —— 原实现丢 role
               // 且未带 sid，刷出的 token 脱离 Back-Channel Logout 撤销链路
               const newAccessToken = jwt.sign(
-                { id: refreshDecoded.id, username: refreshDecoded.username, nickname: refreshDecoded.nickname || null, email: refreshDecoded.email || null, role: refreshDecoded.role || 'admin', type: 'access', sid: refreshDecoded.sid },
+                { id: refreshDecoded.id, username: refreshDecoded.username, nickname: refreshDecoded.nickname || null, email: refreshDecoded.email || null, role: refreshDecoded.role || 'user', type: 'access', sid: refreshDecoded.sid },
                 process.env.JWT_SECRET,
                 { expiresIn: '24h', issuer: 'post.lishuo.top' }
               );

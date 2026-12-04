@@ -764,6 +764,15 @@ const TOOL_HANDLERS = {
       return { success: false, error: '未找到「' + to + '」的邮箱地址，请提供正确的邮箱' };
     }
 
+    // 发信属危险操作：confirmed 由 runAgentLoop 依据用户确认在服务端注入，不信任 LLM 传入值
+    if (!params.confirmed) {
+      return {
+        success: false,
+        needs_confirmation: true,
+        message: '即将以你的名义发送邮件至 ' + resolvedEmail + '，主题：「' + subject + '」。回复确认后我将发送。'
+      };
+    }
+
     try {
       const result = await sendEmailFromAgent(userId, {
         recipient: resolvedEmail,
@@ -1340,10 +1349,10 @@ function buildSystemPrompt(context) {
 
 工作原则：
 1. 优先使用工具获取实时数据，不要猜测
-2. 对于危险操作（删除邮件、转发邮件），必须先告知用户风险并等待确认
+2. 对于危险操作（删除邮件、转发邮件、发送邮件），必须先告知用户具体内容和风险，等待用户回复确认后再执行
 3. 如果用户需求不明确，主动询问而不是猜测
 4. 可以一次调用多个工具来提高效率
-5. 如果工具返回 needs_confirmation，告诉用户需要确认，不要自行确认
+5. 如果工具返回 needs_confirmation，把其中的 message 原样转达给用户并结束本轮回复，等待用户下一条消息，不要在同一轮里再次调用该工具。confirmed 参数由服务端根据用户的确认自动注入，你传入的值会被忽略，绝不要代替用户确认
 
 【回复格式要求 - 非常重要】
 你的回复会直接显示在企业微信中，企业微信不支持Markdown渲染，所有Markdown符号都会原样显示。你必须严格遵守以下格式规则：
@@ -1407,6 +1416,91 @@ function buildSystemPrompt(context) {
 
 const MAX_AGENT_ITERATIONS = 6;
 
+// ====== 危险操作服务端确认门控 ======
+// 工具处理器中的 confirmed 参数不再信任 LLM 的传入值：邮件正文中的提示注入可诱导模型
+// 自行传 confirmed=true，使"删除/转发/发信需用户确认"形同虚设。服务端记录"待确认操作"
+// （userId → { 工具 + 规范化参数 }），仅当【本轮用户消息是明确的确认用语】且【待确认集合中
+// 存在与本次调用工具及参数一致的条目】时才注入 confirmed=true。用户下一条消息若不是确认，
+// 待确认集合即被清空。
+const DANGEROUS_TOOLS = ['delete_email', 'forward_email', 'send_email'];
+const DANGEROUS_OP_TTL_MS = 5 * 60 * 1000; // 待确认操作有效期
+const pendingDangerousOps = new Map(); // userId -> Map(tool|key -> { expireAt })
+
+// 明确的确认用语：整条消息以确认词开头、足够短，且不含否定词或疑问语气
+// （如「确认一下第5封是谁发的」「好的，不要删」都不是确认）
+const CONFIRM_RE = /^\s*(请)?(确认|确定|同意|执行|好的?|可以|是的?|ok|okay|yes|y)(?![a-z])/i;
+const NEGATION_RE = /(不要|不用|不许|不准|不可以|不能|不行|别|勿|取消|算了|一下|吗|呢|[?？])/;
+const CONFIRM_MAX_LEN = 20;
+function isExplicitConfirmation(text) {
+  const t = String(text || '').trim();
+  return t.length > 0 && t.length <= CONFIRM_MAX_LEN && CONFIRM_RE.test(t) && !NEGATION_RE.test(t);
+}
+
+// 规范化危险操作参数，用于"用户确认的那次"与"本次调用"的匹配
+async function dangerousOpKey(userId, toolName, params) {
+  const p = params || {};
+  const norm = function (v) { return String(v == null ? '' : v).trim().toLowerCase(); };
+  const id = parseInt(p.email_id, 10);
+  if (toolName === 'delete_email') return 'id:' + id;
+  // 收件人按解析后的地址匹配：LLM 首次可能传姓名、确认后传邮箱，两者应视为同一操作
+  let to = norm(p.to);
+  if (to) {
+    const resolved = await resolveRecipient(userId, to).catch(function () { return null; });
+    if (resolved) to = norm(resolved);
+  }
+  if (toolName === 'forward_email') return 'id:' + id + '|to:' + to;
+  if (toolName === 'send_email') return 'to:' + to + '|subject:' + norm(p.subject) + '|body:' + norm(p.body);
+  return JSON.stringify(p);
+}
+
+function pendingOpAllowed(userId, toolName, key) {
+  const ops = pendingDangerousOps.get(userId);
+  if (!ops) return false;
+  const op = ops.get(toolName + '|' + key);
+  return !!(op && op.expireAt > Date.now());
+}
+
+function rememberPendingOp(userId, toolName, key) {
+  let ops = pendingDangerousOps.get(userId);
+  if (!ops) {
+    ops = new Map();
+    pendingDangerousOps.set(userId, ops);
+  }
+  ops.set(toolName + '|' + key, { expireAt: Date.now() + DANGEROUS_OP_TTL_MS });
+}
+
+function forgetPendingOp(userId, toolName, key) {
+  const ops = pendingDangerousOps.get(userId);
+  if (!ops) return;
+  ops.delete(toolName + '|' + key);
+  if (ops.size === 0) pendingDangerousOps.delete(userId);
+}
+
+function clearPendingDangerousOps(userId) {
+  pendingDangerousOps.delete(userId);
+}
+
+// 定期清理过期项，避免 Map 无限增长
+setInterval(function () {
+  const now = Date.now();
+  for (const [userId, ops] of pendingDangerousOps) {
+    for (const [k, op] of ops) {
+      if (op.expireAt <= now) ops.delete(k);
+    }
+    if (ops.size === 0) pendingDangerousOps.delete(userId);
+  }
+}, 60 * 1000).unref();
+
+// 判定本次危险工具调用是否已获用户确认；返回去掉 LLM confirmed 的新参数
+async function gateDangerousTool(userId, toolName, toolArgs, userConfirmed) {
+  const args = Object.assign({}, toolArgs);
+  delete args.confirmed;
+  const key = await dangerousOpKey(userId, toolName, args);
+  const allowed = userConfirmed && pendingOpAllowed(userId, toolName, key);
+  args.confirmed = allowed; // 由服务端决定
+  return { args: args, key: key };
+}
+
 /**
  * 运行 Agent 循环
  *
@@ -1427,6 +1521,13 @@ async function runAgentLoop(userId, userMessage, context) {
   }
 
   const systemPrompt = buildSystemPrompt(context);
+
+  // 危险操作确认门控：只有本轮用户消息本身是明确确认用语时，才允许执行上一轮待确认的操作；
+  // 否则清空待确认集合（用户已转移话题或拒绝）
+  const userConfirmed = isExplicitConfirmation(userMessage);
+  if (!userConfirmed) {
+    clearPendingDangerousOps(userId);
+  }
 
   const messages = [
     { role: 'system', content: systemPrompt }
@@ -1503,6 +1604,14 @@ async function runAgentLoop(userId, userMessage, context) {
           toolArgs = {};
         }
 
+        // 危险操作：confirmed 以服务端判定为准，覆盖 LLM 传入值（提示注入防护）
+        let dangerousKey = null;
+        if (DANGEROUS_TOOLS.indexOf(toolName) !== -1 && TOOL_HANDLERS[toolName]) {
+          const gated = await gateDangerousTool(userId, toolName, toolArgs, userConfirmed);
+          toolArgs = gated.args;
+          dangerousKey = gated.key;
+        }
+
         // 发送进度提示
         if (context.replyFn) {
           const toolDesc = getToolDescription(toolName);
@@ -1529,6 +1638,14 @@ async function runAgentLoop(userId, userMessage, context) {
             result = await handler(userId, toolArgs);
           } catch (err) {
             result = { success: false, error: '工具执行错误：' + err.message };
+          }
+          // 维护待确认集合：被要求确认则记录，执行成功则移除
+          if (dangerousKey !== null) {
+            if (result && result.needs_confirmation) {
+              rememberPendingOp(userId, toolName, dangerousKey);
+            } else if (result && result.success) {
+              forgetPendingOp(userId, toolName, dangerousKey);
+            }
           }
         } else {
           result = { success: false, error: '未知工具：' + toolName };
@@ -1738,5 +1855,10 @@ module.exports = {
   TOOL_HANDLERS,
   startReminderChecker,
   stopReminderChecker,
-  initReminderTable
+  initReminderTable,
+  // 危险操作确认门控（供测试 / 企微机器人复用）
+  isExplicitConfirmation,
+  dangerousOpKey,
+  gateDangerousTool,
+  clearPendingDangerousOps
 };

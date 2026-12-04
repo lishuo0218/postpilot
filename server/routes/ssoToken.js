@@ -50,9 +50,9 @@ router.post('/token', unifiedAuth({ requireAuth: true, allowService: true }), as
       sourceSystem: user.authMethod === 'mtls' ? user.certCn : user.tokenSystem || 'unknown'
     };
     
-    // 签发 Token
+    // 签发 Token（refresh 需携带同样的 role/sid，否则经 /api/auth/refresh 刷新时会丢失权限与会话撤销链路）
     const accessToken = signAccessToken(tokenPayload);
-    const refreshToken = signRefreshToken({ id: user.id });
+    const refreshToken = signRefreshToken(tokenPayload);
     
     res.json({
       success: true,

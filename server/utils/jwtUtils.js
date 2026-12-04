@@ -79,8 +79,18 @@ function signAccessToken(payload) {
  * @returns {string} JWT Token
  */
 function signRefreshToken(payload) {
+  // 载荷需完整携带 role/sid 等：刷新时直接据此签发 access token，缺失 role 会被回退为最低权限，
+  // 缺失 sid 则刷出的 token 脱离 Back-Channel Logout 撤销链路
   return signToken(
-    { id: payload.id, type: 'refresh' },
+    {
+      id: payload.id,
+      username: payload.username,
+      nickname: payload.nickname || null,
+      email: payload.email || null,
+      role: payload.role || 'user',
+      sid: payload.sid,
+      type: 'refresh'
+    },
     {
       expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
       issuer: 'post.lishuo.top'

@@ -10,11 +10,12 @@ const router = express.Router();
 router.use(authMiddleware);
 
 // 黑名单属全局管理面，多用户下仅管理员可操作（M-3）：
-// 固定 user_id=1（存量数据归属者）或 JWT role=admin
+// 管理员判定固定为 user_id=1（与 auth.js 用户管理接口一致），不再采信 JWT 中的 role ——
+// role 来自 IdP 的角色声明，且历史存在无 role 的 refresh 刷新后被回退为 admin 的路径
 const ADMIN_USER_ID = 1;
 
 function requireAdmin(req, res, next) {
-  if (req.user && (parseInt(req.user.id, 10) === ADMIN_USER_ID || req.user.role === 'admin')) {
+  if (req.user && parseInt(req.user.id, 10) === ADMIN_USER_ID) {
     return next();
   }
   return res.status(403).json({ error: '需要管理员权限', code: 'FORBIDDEN' });
