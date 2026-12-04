@@ -34,6 +34,58 @@
   top: var(--space-6);
 }
 
+/* ---------- AI 写作助手侧栏（portal 到 AppShell 插槽，视口右侧全高） ---------- */
+/* 与左侧导航对称：宽度由 CSS 变量控制（可拖拽，JS 设置）、渐变玻璃、左侧分隔线；关闭时整个容器不渲染盒模型 */
+.aiRail {
+  --ai-rail-width: 400px; /* 默认值，实际由 JS 内联覆盖（拖拽 + localStorage 记忆） */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: var(--ai-rail-width);
+  height: 100vh;
+  min-height: 0;
+  flex-shrink: 0;
+  background: linear-gradient(180deg, var(--glass-strong), var(--glass));
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border-left: 1px solid var(--modal-border);
+  box-shadow: inset 0 1px 0 var(--inset-hi), inset 1px 0 0 var(--border-line);
+}
+
+/* 左边缘拖拽条：贴在侧栏左边界内侧，悬停/拖拽时高亮 */
+.aiRailResizer {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 10;
+  touch-action: none;
+}
+
+.aiRailResizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 3px;
+  width: 1px;
+  height: 100%;
+  background: var(--primary);
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+
+.aiRailResizer:hover::after,
+.aiRailResizer:active::after {
+  opacity: 0.6;
+}
+
+/* 关闭时仅隐藏不卸载（保留对话状态），完全隐藏、不占布局宽度 */
+.aiRailHidden {
+  display: none;
+}
+
 /* ---------- 字段块 ---------- */
 .fieldBlock {
   display: flex;
@@ -53,25 +105,6 @@
 
 .fieldLabel svg {
   color: var(--text-tertiary);
-}
-
-.inlinePreviewBtn {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  transition: all var(--transition-fast);
-}
-
-.inlinePreviewBtn:hover {
-  background: var(--bg-subtle);
-  color: var(--primary);
 }
 
 /* ---------- 正文区提示与禁用 ---------- */
@@ -289,6 +322,12 @@
 
 .aiCard:hover::before {
   opacity: 1;
+}
+
+/* 侧栏已展开：入口卡片高亮，再次点击可收起 */
+.aiCardActive {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--accent-ring), var(--shadow-sm);
 }
 
 .aiCardIcon {
@@ -523,5 +562,37 @@
   .sideBlock,
   .sendBlock {
     padding: var(--space-3);
+  }
+}
+
+/* ---------- 响应式：AI 写作助手侧栏 ---------- */
+/* 中等宽度（1024~1360px）：在用户记忆的宽度基础上限幅，避免挤压编辑区 */
+@media (max-width: 1360px) and (min-width: 1024px) {
+  .aiRail {
+    width: min(var(--ai-rail-width), 360px);
+  }
+}
+
+/* 平板及以下（<=1023px）：AppShell 插槽退化为 display:contents，AI 面板降级为带遮罩的抽屉式浮层 */
+@media (max-width: 1023px) {
+  .aiRail {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal, 1000);
+    background: rgba(15, 16, 32, 0.4);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    padding: 16px;
+    width: auto;
+    height: auto;
+  }
+
+  /* 浮层形态下不需要拖拽条 */
+  .aiRailResizer {
+    display: none;
+  }
+
+  .aiRailHidden {
+    display: none;
   }
 }

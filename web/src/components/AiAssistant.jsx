@@ -2,7 +2,7 @@
  * AI 写作助手
  *
  * 功能：
- * - 侧边栏面板形式
+ * - 停靠在页面最右侧的侧栏面板（由父级放置在布局列中，非遮罩抽屉；关闭时父级仅隐藏不卸载，对话状态保留）
  * - 聊天消息列表（用户/AI 区分）
  * - SSE 流式输出（思考过程 + 内容增量）
  * - AI 回复内容/思考过程支持 Markdown 渲染（GFM 扩展 + 代码块复制按钮）
@@ -12,14 +12,13 @@
  * - 中断生成
  *
  * @param {Object} props
- * @param {boolean} props.open 是否展开
+ * @param {boolean} props.open 是否展开（重新展开时自动滚动到最新消息）
  * @param {Function} props.onClose 关闭回调
  * @param {Function} props.onApplyLetter 应用 AI 生成的邮件 (letter) => void
  *   letter: { subject, body, recipients, cc, bcc }
  * @param {Object} [props.context] 邮件草稿上下文，传给后端供 AI 参考
  */
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { createPortal } from 'react-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkBreaks from 'remark-breaks';
@@ -248,11 +247,24 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
   const streamFilterRef = useRef(null); // 当前流式消息的内容过滤器（前端兜底）
 
   // 自动滚动到底部
-  useEffect(() => {
+  const scrollToBottom = () => {
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
+  };
+
+  useEffect(() => {
+    scrollToBottom();
   }, [messages]);
+
+  // 隐藏期间（display:none）无法计算滚动位置，重新展开时补一次滚动到最新消息
+  useEffect(() => {
+    if (open) {
+      // 等布局恢复后再滚动
+      requestAnimationFrame(scrollToBottom);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   // 中断当前请求
   const abort = useCallback(() => {
@@ -540,11 +552,9 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
     );
   };
 
-  if (!open) return null;
-
-  return createPortal(
-    <div className={styles.overlay} onClick={onClose}>
-      <aside className={styles.wrapper} onClick={(e) => e.stopPropagation()}>
+  return (
+    <div className={styles.panel}>
+      <aside className={styles.wrapper} aria-label="AI 写作助手">
       <header className={styles.header}>
         <div className={styles.headerTitle}>
           <Icon name="sparkles" size={16} />
@@ -777,8 +787,7 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
         </p>
       </footer>
       </aside>
-    </div>,
-    document.body
+    </div>
   );
 }
 

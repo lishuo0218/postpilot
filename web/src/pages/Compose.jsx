@@ -1,16 +1,19 @@
 /**
  * 写邮件页面
  *
- * 双栏布局：左主（编辑区）+ 右辅（模板/附件/AI/发送）
+ * 双栏布局：左主（编辑区）+ 右辅（模板/附件/发送）
  * - 左栏：发件人、收件人(to/cc/bcc)、主题、HtmlEditor 正文
- * - 右栏：模板选择、附件管理、AI 助手入口、预览、发送方式
- * - AI 助手：侧边抽屉（不挤压主区）
+ * - 右栏：模板选择、附件管理、AI 助手入口、发送方式
+ * - 预览：统一放在页头（整封预览 / 正文预览）；右栏仅在选中模板后提供「预览模板」
+ * - AI 写作助手：视口右侧全高侧栏（与左侧导航对称，仅 /compose 提供）；通过 portal 渲染到 AppShell 插槽；
+ *   收起时完全隐藏，通过右栏入口卡片/页头按钮重新打开；移动端降级为抽屉式浮层
  * - 发送方式：主按钮"发送邮件" + 可切换"定时发送"
  *
  * 移动端自动堆叠为单列。
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { PageHeader } from '../components/PageHeader';
 import { Button } from '../components/Button';
@@ -36,6 +39,12 @@ import {
 } from '../lib/composeApi';
 import { replaceTemplateVariables } from '../lib/utils';
 import styles from './Compose.module.css';
+
+/* ---------- AI 侧栏宽度配置 ---------- */
+const AI_RAIL_DEFAULT = 400;
+const AI_RAIL_MIN = 320;
+const AI_RAIL_MAX = 560;
+const AI_RAIL_WIDTH_KEY = 'compose_ai_rail_width';
 
 export default function ComposePage() {
   const navigate = useNavigate();
@@ -73,6 +82,16 @@ export default function ComposePage() {
 
   /* ---------- 弹窗 ---------- */
   const [aiOpen, setAiOpen] = useState(false);
+  // AppShell 的 #compose-ai-rail 插槽节点（compose 挂载后下一帧才会出现，需等待就绪再 portal）
+  const [aiRailReady, setAiRailReady] = useState(false);
+  // AI 侧栏宽度：可拖拽调整（320~560px），记忆到 localStorage，双击拖拽条恢复默认
+  const [aiRailWidth, setAiRailWidth] = useState(() => {
+    const stored = Number(localStorage.getItem('compose_ai_rail_width'));
+    return Number.isFinite(stored) && stored >= AI_RAIL_MIN && stored <= AI_RAIL_MAX
+      ? stored
+      : AI_RAIL_DEFAULT;
+  });
+  const aiDraggingRef = useRef(false);
   const [contactPickerOpen, setContactPickerOpen] = useState(false);
   const [contactPickerField, setContactPickerField] = useState('to'); // 'to' | 'cc' | 'bcc'
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -110,6 +129,61 @@ export default function ComposePage() {
       cancelled = true;
     };
   }, [toast]);
+
+  /* ---------- AI 侧栏插槽就绪检测 ---------- */
+  useEffect(() => {
+    const rail = document.getElementById('compose-ai-rail');
+    if (rail) {
+      setAiRailReady(rail);
+    } else {
+      // 插槽尚未渲染（如首次进入 /compose），轮询等待
+      let tries = 0;
+      const timer = setInterval(() => {
+        const el = document.getElementById('compose-ai-rail');
+        if (el) {
+          setAiRailReady(el);
+          clearInterval(timer);
+        } else if (++tries > 40) {
+          clearInterval(timer);
+        }
+      }, 50);
+      return () => clearInterval(timer);
+    }
+  }, []);
+
+  /* ---------- AI 侧栏宽度：持久化 ---------- */
+  useEffect(() => {
+    localStorage.setItem(AI_RAIL_WIDTH_KEY, String(aiRailWidth));
+  }, [aiRailWidth]);
+
+  /* ---------- AI 侧栏宽度：拖拽调整 ---------- */
+  // 侧栏贴视口右边缘，宽度 = 视口宽度 - 鼠标 X 坐标
+  const startAiRailDrag = useCallback((e) => {
+    e.preventDefault();
+    aiDraggingRef.current = true;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev) => {
+      setAiRailWidth(
+        Math.min(AI_RAIL_MAX, Math.max(AI_RAIL_MIN, window.innerWidth - ev.clientX))
+      );
+    };
+    const onUp = () => {
+      aiDraggingRef.current = false;
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, []);
+
+  // 双击拖拽条恢复默认宽度
+  const resetAiRailWidth = useCallback(() => {
+    setAiRailWidth(AI_RAIL_DEFAULT);
+  }, []);
 
   /* ---------- 回复草稿预填（从收件箱跳转过来时） ---------- */
   useEffect(() => {
@@ -472,6 +546,14 @@ export default function ComposePage() {
             <Button
               variant="ghost"
               size="sm"
+              icon="sparkles"
+              onClick={() => setAiOpen(true)}
+            >
+              AI 助手
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               icon="eye"
               onClick={() => openPreview('full')}
             >
@@ -627,15 +709,6 @@ export default function ComposePage() {
                   编辑模板的 {'{{content}}'} 部分
                 </span>
               )}
-              <button
-                type="button"
-                className={styles.inlinePreviewBtn}
-                onClick={() => openPreview('body')}
-                title="预览正文"
-              >
-                <Icon name="eye" size={13} />
-                预览
-              </button>
             </div>
             {selectedTemplate && !hasContentVar ? (
               <div className={styles.bodyDisabled}>
@@ -662,11 +735,13 @@ export default function ComposePage() {
 
         {/* ============ 右栏：辅助区 ============ */}
         <aside className={styles.side}>
-          {/* AI 写作助手入口 */}
+          {/* AI 写作助手入口（开关：侧栏打开时高亮） */}
           <button
             type="button"
-            className={styles.aiCard}
-            onClick={() => setAiOpen(true)}
+            className={`${styles.aiCard} ${aiOpen ? styles.aiCardActive : ''}`}
+            onClick={() => setAiOpen((v) => !v)}
+            aria-expanded={aiOpen}
+            aria-controls="compose-ai-panel"
           >
             <div className={styles.aiCardIcon}>
               <Icon name="sparkles" size={20} />
@@ -674,10 +749,10 @@ export default function ComposePage() {
             <div className={styles.aiCardBody}>
               <div className={styles.aiCardTitle}>AI 写作助手</div>
               <div className={styles.aiCardDesc}>
-                描述需求，AI 帮你起草邮件
+                {aiOpen ? '侧栏已展开，点击收起' : '在右侧展开对话框，AI 帮你起草邮件'}
               </div>
             </div>
-            <Icon name="chevronRight" size={16} />
+            <Icon name={aiOpen ? 'close' : 'chevronLeft'} size={16} />
           </button>
 
           {/* 模板 */}
@@ -816,13 +891,34 @@ export default function ComposePage() {
         </aside>
       </div>
 
-      {/* ============ AI 助手侧边抽屉 ============ */}
-      <AiAssistant
-        open={aiOpen}
-        onClose={() => setAiOpen(false)}
-        onApplyLetter={handleApplyLetter}
-        context={aiContext}
-      />
+      {/* ============ AI 写作助手：视口右侧全高侧栏 ============ */}
+      {/* 桌面端：portal 渲染到 AppShell 的 #compose-ai-rail 插槽（与左侧导航对称）；
+          宽度可拖拽调整并记忆；关闭时仅隐藏不卸载，对话记录与进行中的流式输出保留 */}
+      {aiRailReady &&
+        createPortal(
+          <div
+            id="compose-ai-panel"
+            className={`${styles.aiRail} ${aiOpen ? '' : styles.aiRailHidden}`}
+            style={{ '--ai-rail-width': `${aiRailWidth}px` }}
+          >
+            {/* 左边缘拖拽条：拖动调整宽度，双击恢复默认 */}
+            <div
+              className={styles.aiRailResizer}
+              onPointerDown={startAiRailDrag}
+              onDoubleClick={resetAiRailWidth}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="拖动调整 AI 助手宽度，双击恢复默认"
+            />
+            <AiAssistant
+              open={aiOpen}
+              onClose={() => setAiOpen(false)}
+              onApplyLetter={handleApplyLetter}
+              context={aiContext}
+            />
+          </div>,
+          aiRailReady
+        )}
 
       {/* ============ 联系人选择器 ============ */}
       <ContactPicker

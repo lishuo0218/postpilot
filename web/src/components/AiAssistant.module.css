@@ -1,52 +1,37 @@
 /* ============================================
-   AI 写作助手 - 侧边抽屉
+   AI 写作助手 - 视口右侧全高侧栏
+   （定位/宽度/玻璃背景由父级 .aiRail 控制，此处填满并组织内部结构）
    ============================================ */
 
-/* ---------- 遮罩层 ---------- */
-.overlay {
-  position: fixed;
-  inset: 0;
-  /* 对齐相册弹窗：遮罩更轻，模糊更小 */
-  background: rgba(8, 9, 20, 0.45);
-  backdrop-filter: blur(10px) saturate(120%);
-  -webkit-backdrop-filter: blur(10px) saturate(120%);
-  z-index: var(--z-modal-backdrop);
-  animation: overlayIn 260ms var(--ease) both;
+/* ---------- 填充父级列 ---------- */
+.panel {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
 }
 
-@keyframes overlayIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-/* ---------- 抽屉面板 ---------- */
+/* ---------- 面板主体（贴齐侧栏：无圆角/边框，与左侧导航一体） ---------- */
 .wrapper {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 440px;
-  max-width: 100vw;
-  /* 渐变玻璃主体，对齐相册弹窗质感 */
-  background: linear-gradient(180deg, var(--modal-bg-1), var(--modal-bg-2));
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
-  border-left: 1px solid var(--modal-border);
-  /* 双层深阴影 + 边框光晕 + 顶边高光 */
-  box-shadow: var(--modal-shadow), var(--modal-glow), inset 0 1px 0 var(--inset-hi);
-  z-index: var(--z-modal);
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: drawerIn 400ms var(--ease-overshoot) both;
+  background: transparent;
+  overflow: hidden;
+  animation: panelIn 220ms var(--ease) both;
 }
 
-/* 噪点纹理 */
+/* 噪点纹理（极淡，对齐左侧导航质感） */
 .wrapper::before {
   content: "";
   position: absolute;
   inset: 0;
   background-image: var(--noise-bg);
-  opacity: 0.035;
+  opacity: 0.03;
   pointer-events: none;
   mix-blend-mode: overlay;
   z-index: 0;
@@ -57,14 +42,14 @@
   z-index: 1;
 }
 
-@keyframes drawerIn {
+@keyframes panelIn {
   from {
-    transform: translateX(100%);
     opacity: 0;
+    transform: translateX(16px);
   }
   to {
-    transform: translateX(0);
     opacity: 1;
+    transform: translateX(0);
   }
 }
 
@@ -112,6 +97,7 @@
 /* ---------- 消息列表区 ---------- */
 .listArea {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 20px;
   display: flex;

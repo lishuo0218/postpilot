@@ -22,6 +22,8 @@ export function AppShell() {
   });
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
+  // 仅 /compose 页面在视口右侧渲染 AI 写作助手侧栏（与左侧导航对称）
+  const showComposeRail = location.pathname === '/compose';
 
   // 路由切换时关闭移动端侧边栏 + 滚动到顶部
   useEffect(() => {
@@ -91,6 +93,9 @@ export function AppShell() {
           </div>
         </main>
       </div>
+
+      {/* /compose 专用：视口右侧全高侧栏插槽（内容由 Compose 页面通过 portal 渲染） */}
+      {showComposeRail && <div id="compose-ai-rail" className={styles.composeRail} />}
     </div>
   );
 }

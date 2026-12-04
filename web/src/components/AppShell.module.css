@@ -26,6 +26,26 @@
   padding: 32px;
 }
 
+/* ---------- /compose 专用：视口右侧全高侧栏插槽 ---------- */
+/* 仅作无背景的 flex 包装：视觉（玻璃/宽度/边框）由 Compose 的 .aiRail 提供，
+   面板隐藏时插槽自然收缩为零宽、不留痕迹 */
+.composeRail {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  z-index: var(--z-sidebar);
+}
+
+/* 平板及以下：插槽不生成盒模型，让 Compose 的面板以 fixed 浮层形式渲染 */
+@media (max-width: 1023px) {
+  .composeRail {
+    display: contents;
+  }
+}
+
 /* ---------- 移动端遮罩 ---------- */
 .overlay {
   display: none;

@@ -123,8 +123,19 @@ function getNthWeekdayOfMonth(year, month, dayOfWeek, n) {
   return new Date(year, month - 1, targetDay);
 }
 
-// 获取指定年份所有节气的公历日期
+// 节气日期按年份缓存：同一年的 24 节气日期是固定值，但单次计算需 12 个月 × 28 天 ≈ 336 次农历运算（~70ms），
+// /list 接口对 24 个节气节日各算一遍，此前每次请求重复计算 ~8000 次（~650ms）。
+var solarTermDatesCache = new Map();
+
+// 获取指定年份所有节气的公历日期（带缓存，返回副本防止调用方修改缓存）
 function getSolarTermDates(year) {
+  if (!solarTermDatesCache.has(year)) {
+    solarTermDatesCache.set(year, computeSolarTermDates(year));
+  }
+  return solarTermDatesCache.get(year).slice();
+}
+
+function computeSolarTermDates(year) {
   var dates = [];
   // 24节气名称（按顺序）
   var termNames = [
