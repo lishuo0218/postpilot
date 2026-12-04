@@ -1,6 +1,6 @@
 # 个人邮局（Post Office）
 
-自建的个人邮件系统：除常规收发之外，内置一个能真正「替你操作邮箱」的 AI 助手——在网页里说一句话，模型通过 OpenAI Function Calling 真实调用 21 个业务工具，并把每一步执行过程实时展示出来。
+自建的个人邮件系统：除常规收发之外，内置一个能真正「替你操作邮箱」的 AI 助手——在网页里说一句话，模型通过 OpenAI Function Calling 真实调用 22 个业务工具，并把每一步执行过程实时展示出来。
 
 - 在线演示：<https://post.lishuo.top>
 - 代码仓库：<https://atomgit.com/li_shuo/postoffice>
@@ -18,9 +18,10 @@
 
 **AI 助手**
 
-- 网页端对话，一句话驱动 21 个工具（邮件查询/搜索/详情/原文、已读、删除、发送、转发、智能回复、邮件分析、今日摘要、未读数、系统状态、通讯录搜索、时间、计算、天气、联网搜索、提醒增删查）
+- 网页端对话，一句话驱动 22 个工具（邮件查询/搜索/详情/原文、已读、删除、发送、转发、智能回复、邮件分析、今日摘要、未读数、系统状态、通讯录搜索、时间、计算、天气、联网搜索、提醒增删查、澄清提问）
 - 自研 ReAct 循环，SSE 实时展示每次工具调用的名称、参数、结果与状态
 - 危险操作保护：删除、转发、发送邮件均需用户确认，由服务端强制校验（模型传入的确认标记不生效，需用户下一条消息为明确确认且操作参数一致），防止邮件正文中的提示注入诱导执行
+- 需求澄清：AI 需求不明确时主动调用提问工具向用户澄清（网页端渲染为带选项的提问卡片，企业微信端回复编号即可作答），写信前先确认需求、禁止猜测关键事实
 - 支持任意 OpenAI 兼容接口（DeepSeek / 通义千问 / 智谱等），API Key 加密存储于数据库
 
 **账号与安全**
@@ -40,7 +41,7 @@ flowchart LR
     subgraph server[Node.js / Express]
         API[REST API + SSE]
         WS[WebSocket 推送]
-        AGENT[ReAct Agent 循环<br/>21 个工具]
+        AGENT[ReAct Agent 循环<br/>22 个工具]
     end
     subgraph external[外部服务]
         SMTP[SMTP 发信]
@@ -142,7 +143,7 @@ postoffice/
 │  ├─ app.js                  # 入口：中间件、静态资源、路由挂载
 │  ├─ routes/                 # auth / email / inbox / contacts / ai / knowledge ...
 │  ├─ utils/
-│  │  ├─ agentEngine.js       # ReAct 循环 + 21 个工具定义与处理器
+│  │  ├─ agentEngine.js       # ReAct 循环 + 22 个工具定义与处理器
 │  │  ├─ encryption.js        # AI Key / SMTP 密码加密
 │  │  ├─ userAccess.js        # 白名单审批准入
 │  │  └─ inboxSync.js         # IMAP 同步
