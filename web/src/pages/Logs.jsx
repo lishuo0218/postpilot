@@ -8,7 +8,7 @@
  * - 详情抽屉：完整主题、收件人追踪、邮件正文预览、附件列表
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { PageHeader } from '../components/PageHeader';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
@@ -25,6 +25,7 @@ import {
   fetchEmailLogs,
   fetchTrackingDetail,
   fetchSingleTracking,
+  fetchTrackingEvents,
   deleteEmailLogs,
 } from '../lib/logsApi';
 import styles from './Logs.module.css';
@@ -50,6 +51,9 @@ export default function LogsPage() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLog, setDetailLog] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailRefreshKey, setDetailRefreshKey] = useState(0);
+  // 请求序号，防止快速切换卡片时旧请求覆盖当前详情
+  const detailReqIdRef = useRef(0);
   // 正文全屏预览（复用 PreviewModal 的渲染/源码/打印能力）
   const [previewOpen, setPreviewOpen] = useState(false);
 
@@ -101,10 +105,11 @@ export default function LogsPage() {
   const allSelected = logs.length > 0 && logs.every((log) => selected.has(logKey(log)));
   const someSelected = selected.size > 0;
 
-  /* ---------- 打开详情 ---------- */
-  const openDetail = async (log) => {
-    setDetailOpen(true);
-    setDetailLog(log);
+  /* ---------- 打开与刷新详情 ---------- */
+  const loadDetailTracking = useCallback(async (log, { silentError = true } = {}) => {
+    if (!log) return;
+    const reqId = ++detailReqIdRef.current;
+    const targetKey = logKey(log);
     setDetailLoading(true);
     try {
       // 列表按 20 行分页，大收件人批次的头部统计可能只覆盖分页内的部分记录；
@@ -119,26 +124,43 @@ export default function LogsPage() {
         recipients = data.recipients || null;
       }
 
+      if (reqId !== detailReqIdRef.current) return;
+
       if (recipients && recipients.length > 0) {
-        const readCount = recipients.filter((r) => r.trackable === 1 && r.is_read === 1).length;
-        const trackableCount = recipients.filter((r) => r.trackable === 1 && r.tracking_id).length;
-        setDetailLog((prev) =>
-          prev
-            ? {
-                ...prev,
-                recipients,
-                readCount,
-                trackableCount,
-                totalRecipients: recipients.length,
-              }
-            : prev
+        const readCount = recipients.filter((r) => isRecipientTrackable(r) && r.is_read === 1).length;
+        const trackableCount = recipients.filter((r) => isRecipientTrackable(r)).length;
+        const patch = {
+          recipients,
+          readCount,
+          trackableCount,
+          totalRecipients: recipients.length,
+        };
+        setDetailLog((prev) => (prev && logKey(prev) === targetKey ? { ...prev, ...patch } : prev));
+        setLogs((prevLogs) =>
+          prevLogs.map((item) => (logKey(item) === targetKey ? { ...item, ...patch } : item))
         );
+        setDetailRefreshKey((k) => k + 1);
       }
     } catch (err) {
-      // 静默：使用列表内嵌的收件人数据
+      if (reqId === detailReqIdRef.current && !silentError) {
+        toast.error(err.message || '刷新追踪状态失败');
+      }
     } finally {
-      setDetailLoading(false);
+      if (reqId === detailReqIdRef.current) {
+        setDetailLoading(false);
+      }
     }
+  }, [toast]);
+
+  const openDetail = (log) => {
+    setDetailOpen(true);
+    setDetailLog(log);
+    loadDetailTracking(log, { silentError: true });
+  };
+
+  const refreshDetail = () => {
+    if (!detailLog || detailLoading) return;
+    loadDetailTracking(detailLog, { silentError: false });
   };
 
   /* ---------- 删除入口 ---------- */
@@ -304,6 +326,7 @@ export default function LogsPage() {
       <Drawer
         open={detailOpen}
         onClose={() => {
+          detailReqIdRef.current += 1;
           setDetailOpen(false);
           setPreviewOpen(false);
         }}
@@ -323,8 +346,11 @@ export default function LogsPage() {
       >
         {detailLog ? (
           <LogDetail
+            key={logKey(detailLog)}
             log={detailLog}
             loading={detailLoading}
+            refreshKey={detailRefreshKey}
+            onRefresh={refreshDetail}
             onExpand={() => setPreviewOpen(true)}
           />
         ) : (
@@ -426,7 +452,7 @@ function LogCard({ log, selected, onSelect, onOpen }) {
 
 /* ---------- 详情内容 ---------- */
 
-function LogDetail({ log, loading, onExpand }) {
+function LogDetail({ log, loading, refreshKey, onRefresh, onExpand }) {
   const status = log.status || 'pending';
   const statusVariant =
     status === 'success' ? 'success' : status === 'failed' ? 'danger' : 'warning';
@@ -434,6 +460,9 @@ function LogDetail({ log, loading, onExpand }) {
     status === 'success' ? '发送成功' : status === 'failed' ? '发送失败' : '发送中';
   const recipients = Array.isArray(log.recipients) ? log.recipients : [];
   const attachments = Array.isArray(log.attachments) ? log.attachments : [];
+  const singleRecipient = recipients.length === 1 ? recipients[0] : null;
+  const ccEmail = singleRecipient?.cc_email || log.ccEmail || '';
+  const bccEmail = singleRecipient?.bcc_email || log.bccEmail || '';
 
   return (
     <div className={styles.detail}>
@@ -463,6 +492,18 @@ function LogDetail({ log, loading, onExpand }) {
           </span>
           <span className={styles.metaValue}>{formatLogDate(log.sentAt || log.scheduledAt)}</span>
         </div>
+        {ccEmail && (
+          <div className={styles.metaRow}>
+            <span className={styles.metaLabel}><Icon name="mail" size={13} /> 抄送</span>
+            <span className={styles.metaValue}>{ccEmail}</span>
+          </div>
+        )}
+        {bccEmail && (
+          <div className={styles.metaRow}>
+            <span className={styles.metaLabel}><Icon name="mail" size={13} /> 密送</span>
+            <span className={styles.metaValue}>{bccEmail}</span>
+          </div>
+        )}
         {log.folderName && (
           <div className={styles.metaRow}>
             <span className={styles.metaLabel}><Icon name="mail" size={13} /> 文件夹</span>
@@ -483,17 +524,32 @@ function LogDetail({ log, loading, onExpand }) {
 
       {/* 收件人追踪 */}
       <div className={styles.detailSection}>
-        <div className={styles.sectionTitle}>
-          <Icon name="user" size={14} />
-          <span>收件人追踪</span>
-          {loading && <Spinner size="sm" />}
+        <div className={styles.sectionHead}>
+          <div className={styles.sectionTitle}>
+            <Icon name="user" size={14} />
+            <span>收件人追踪</span>
+            {loading && <Spinner size="sm" />}
+          </div>
+          <button
+            type="button"
+            className={styles.expandBtn}
+            onClick={onRefresh}
+            disabled={loading}
+          >
+            <Icon name="refresh" size={13} />
+            <span>刷新</span>
+          </button>
         </div>
         {recipients.length === 0 ? (
           <p className={styles.emptyHint}>无收件人数据</p>
         ) : (
           <div className={styles.recipientList}>
             {recipients.map((r) => (
-              <RecipientRow key={r.id ?? r.to_email} recipient={r} />
+              <RecipientRow
+                key={r.id ?? r.to_email}
+                recipient={r}
+                refreshKey={refreshKey}
+              />
             ))}
           </div>
         )}
@@ -554,41 +610,251 @@ function LogDetail({ log, loading, onExpand }) {
 
 /* ---------- 收件人追踪行 ---------- */
 
-function RecipientRow({ recipient }) {
-  const trackable = !!recipient.trackable;
-  const read = !!recipient.is_read;
+function RecipientRow({ recipient, refreshKey }) {
+  const trackable = isRecipientTrackable(recipient);
+  const read = recipient.is_read === 1;
+  const status = recipient.status || 'success';
+  const hasFailed = status === 'failed';
+  const canExpand = Boolean(recipient.id) && (trackable || (hasFailed && Boolean(recipient.error_message)));
+
+  const [expanded, setExpanded] = useState(false);
+  const [eventsState, setEventsState] = useState({
+    loading: false,
+    loaded: false,
+    error: '',
+    events: [],
+    total: 0,
+  });
+  const reqIdRef = useRef(0);
+
+  const loadEvents = useCallback(async () => {
+    if (!recipient.id || !trackable) return;
+    const reqId = ++reqIdRef.current;
+    setEventsState((prev) => ({ ...prev, loading: true, error: '' }));
+    try {
+      const data = await fetchTrackingEvents(recipient.id);
+      if (reqId !== reqIdRef.current) return;
+      setEventsState({
+        loading: false,
+        loaded: true,
+        error: '',
+        events: Array.isArray(data.events) ? data.events : [],
+        total: Number(data.total) || 0,
+      });
+    } catch (err) {
+      if (reqId !== reqIdRef.current) return;
+      setEventsState((prev) => ({
+        ...prev,
+        loading: false,
+        error: err.message || '加载追踪明细失败',
+      }));
+    }
+  }, [recipient.id, trackable]);
+
+  useEffect(() => {
+    if (expanded && trackable) {
+      loadEvents();
+    }
+  }, [expanded, trackable, refreshKey, loadEvents]);
+
+  const handleToggle = () => {
+    if (!canExpand) return;
+    setExpanded((prev) => !prev);
+  };
+
+  let statusBadge = null;
+  if (status === 'failed') {
+    statusBadge = <Badge variant="danger" size="xs" dot>发送失败</Badge>;
+  } else if (status === 'pending') {
+    statusBadge = <Badge variant="warning" size="xs" dot>待发送</Badge>;
+  } else if (status === 'cancelled') {
+    statusBadge = <Badge variant="neutral" size="xs">已取消</Badge>;
+  } else if (!trackable) {
+    statusBadge = <Badge variant="neutral" size="xs">不可追踪</Badge>;
+  } else if (read) {
+    statusBadge = <Badge variant="success" size="xs" dot>已读</Badge>;
+  } else {
+    statusBadge = <Badge variant="neutral" size="xs">未读</Badge>;
+  }
+
+  const showLastRead =
+    recipient.last_read_at &&
+    recipient.last_read_at !== recipient.first_read_at &&
+    (recipient.read_count ?? 0) > 1;
+
+  const headerContent = (
+    <div className={styles.recipientInfo}>
+      <Icon name="mail" size={13} />
+      <span className={styles.recipientEmail} title={recipient.to_email}>
+        {recipient.to_email}
+      </span>
+      {statusBadge}
+      {canExpand && (
+        <span className={`${styles.recipientChevron} ${expanded ? styles.recipientChevronOpen : ''}`}>
+          <Icon name="chevronRight" size={14} />
+        </span>
+      )}
+    </div>
+  );
 
   return (
-    <div className={styles.recipientRow}>
-      <div className={styles.recipientInfo}>
-        <Icon name="mail" size={13} />
-        <span className={styles.recipientEmail}>{recipient.to_email}</span>
-        {!trackable ? (
-          <Badge variant="neutral" size="xs">不可追踪</Badge>
-        ) : read ? (
-          <Badge variant="success" size="xs" dot>已读</Badge>
-        ) : (
-          <Badge variant="neutral" size="xs">未读</Badge>
-        )}
-      </div>
-      <div className={styles.recipientStats}>
-        {trackable && read && (
-          <>
-            <span className={styles.recipientStat}>阅读 {recipient.read_count ?? 0} 次</span>
-            {recipient.first_read_at && (
-              <span className={styles.recipientStat}>首次 {formatLogDate(recipient.first_read_at)}</span>
-            )}
-            {recipient.last_read_at && (
-              <span className={styles.recipientStat}>最近 {formatLogDate(recipient.last_read_at)}</span>
-            )}
-          </>
-        )}
-      </div>
+    <div className={`${styles.recipientRow} ${expanded ? styles.recipientRowExpanded : ''}`}>
+      {canExpand ? (
+        <button
+          type="button"
+          className={styles.recipientHeaderBtn}
+          onClick={handleToggle}
+          aria-expanded={expanded}
+        >
+          {headerContent}
+          {trackable && read && (
+            <div className={styles.recipientStats}>
+              <span className={styles.recipientStat}>阅读 {recipient.read_count ?? 0} 次</span>
+              {recipient.first_read_at && (
+                <span className={styles.recipientStat}>首次 {formatLogDate(recipient.first_read_at)}</span>
+              )}
+              {showLastRead && (
+                <span className={styles.recipientStat}>最近 {formatLogDate(recipient.last_read_at)}</span>
+              )}
+            </div>
+          )}
+        </button>
+      ) : (
+        <>
+          {headerContent}
+          {trackable && read && (
+            <div className={styles.recipientStats}>
+              <span className={styles.recipientStat}>阅读 {recipient.read_count ?? 0} 次</span>
+              {recipient.first_read_at && (
+                <span className={styles.recipientStat}>首次 {formatLogDate(recipient.first_read_at)}</span>
+              )}
+              {showLastRead && (
+                <span className={styles.recipientStat}>最近 {formatLogDate(recipient.last_read_at)}</span>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {expanded && (
+        <div className={styles.recipientDetail}>
+          {hasFailed && recipient.error_message && (
+            <div className={styles.recipientFailBox}>
+              <Icon name="alertTriangle" size={13} />
+              <span>失败原因：{recipient.error_message}</span>
+            </div>
+          )}
+
+          {trackable && (
+            eventsState.loading && !eventsState.loaded ? (
+              <div className={styles.detailEventsLoading}>
+                <Spinner size="sm" />
+                <span>正在加载追踪明细...</span>
+              </div>
+            ) : eventsState.error ? (
+              <div className={styles.detailEventsError}>
+                <span>{eventsState.error}</span>
+                <button type="button" className={styles.retryLink} onClick={loadEvents}>
+                  重试
+                </button>
+              </div>
+            ) : eventsState.events.length > 0 ? (
+              <div className={styles.timelineWrap}>
+                <div className={styles.timelineSummary}>
+                  <span>
+                    {eventsState.total > eventsState.events.length
+                      ? `展示最近 ${eventsState.events.length} 条记录（共 ${eventsState.total} 条）`
+                      : `共 ${eventsState.events.length} 条阅读记录`}
+                  </span>
+                  {eventsState.loading && <Spinner size="sm" />}
+                </div>
+                <div className={styles.timeline}>
+                  {eventsState.events.map((ev, idx) => {
+                    const seq = (eventsState.total || eventsState.events.length) - idx;
+                    const clientLabel = [ev.client_name || '未知客户端', ev.os_name]
+                      .filter(Boolean)
+                      .join(' · ');
+                    const locLabel = formatEventLocation(ev.location, ev.ip_address);
+
+                    return (
+                      <div key={ev.id} className={styles.timelineItem}>
+                        <span className={styles.timelineDot} />
+                        <div className={styles.timelineBody}>
+                          <div className={styles.timelineTop}>
+                            <span className={styles.timelineSeq}>#{seq}</span>
+                            <span className={styles.timelineTime}>{formatEventDate(ev.read_at)}</span>
+                            {ev.is_proxy === 1 && (
+                              <Badge variant="info" size="xs">
+                                {ev.proxy_name || '隐私代理'}
+                              </Badge>
+                            )}
+                          </div>
+                          <div className={styles.timelineMeta}>
+                            <span className={styles.timelineClient} title={ev.user_agent || ''}>
+                              {clientLabel}
+                            </span>
+                            <span className={styles.timelineSep}>·</span>
+                            <span className={styles.timelineLoc}>{locLabel}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : read ? (
+              <div className={styles.legacyHint}>
+                <Icon name="info" size={13} />
+                <span>
+                  历史记录产生于逐次明细上线之前，仅保留汇总数据；后续新阅读将自动记录详细时间线、IP 归属地与客户端信息。
+                </span>
+              </div>
+            ) : (
+              <div className={styles.unreadHint}>
+                <Icon name="clock" size={13} />
+                <span>收件人尚未打开邮件，打开后将自动记录每次阅读时间、IP 归属地与客户端信息。</span>
+              </div>
+            )
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
 /* ---------- 工具函数 ---------- */
+
+function isRecipientTrackable(r) {
+  return Boolean(
+    r &&
+      r.trackable === 1 &&
+      r.tracking_id &&
+      r.status !== 'failed' &&
+      r.status !== 'cancelled' &&
+      r.status !== 'pending'
+  );
+}
+
+function formatEventLocation(location, ip) {
+  if (location && ip) return `${location} · ${ip}`;
+  if (location) return location;
+  if (ip) return `归属地未知 · ${ip}`;
+  return 'IP 与归属地未知';
+}
+
+function formatEventDate(dateStr) {
+  if (!dateStr) return '—';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
 
 // 列表分组 key：有 batch_id 用 UUID，旧的无 batch 记录用 single_<行id>
 function logKey(log) {

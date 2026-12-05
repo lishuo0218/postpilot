@@ -195,6 +195,28 @@ async function initDatabase() {
       console.error('更新旧记录失败:', updateErr.message);
     }
 
+    // 邮件逐次阅读追踪事件表
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS email_tracking_events (
+        id BIGINT AUTO_INCREMENT PRIMARY KEY,
+        email_log_id INT NOT NULL,
+        tracking_id VARCHAR(64) NOT NULL,
+        read_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        ip_address VARCHAR(64) DEFAULT NULL,
+        location VARCHAR(255) DEFAULT NULL,
+        user_agent VARCHAR(512) DEFAULT NULL,
+        client_name VARCHAR(100) DEFAULT NULL,
+        device_type VARCHAR(32) DEFAULT NULL,
+        os_name VARCHAR(64) DEFAULT NULL,
+        is_proxy TINYINT(1) NOT NULL DEFAULT 0,
+        proxy_name VARCHAR(100) DEFAULT NULL,
+        INDEX idx_email_log_id_read_at (email_log_id, read_at),
+        INDEX idx_tracking_id (tracking_id),
+        CONSTRAINT fk_tracking_events_log
+          FOREIGN KEY (email_log_id) REFERENCES email_logs(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
     await connection.query(`
       CREATE TABLE IF NOT EXISTS email_templates (
         id INT AUTO_INCREMENT PRIMARY KEY,

@@ -28,6 +28,10 @@ export async function fetchSingleTracking(id) {
   return api(`/api/email/logs/tracking-single/${id}`);
 }
 
+export async function fetchTrackingEvents(logId) {
+  return api(`/api/email/logs/tracking-events/${logId}`);
+}
+
 /**
  * 删除发送记录
  * - batchIds: 批次 UUID，删除整批收件人

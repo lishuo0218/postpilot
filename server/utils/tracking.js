@@ -115,10 +115,207 @@ function isSelfPreviewRequest(req) {
   return selfHosts.indexOf(refHost) !== -1;
 }
 
+/**
+ * 提取请求中的真实客户端 IP（去除 ::ffff: 前缀）
+ * @param {import('express').Request} req
+ * @returns {string|null}
+ */
+function getClientIp(req) {
+  if (!req) return null;
+  var ip = req.ip || (req.socket && req.socket.remoteAddress) || '';
+  if (!ip) return null;
+  if (ip.indexOf('::ffff:') === 0) {
+    ip = ip.slice(7);
+  }
+  return ip || null;
+}
+
+/**
+ * 解析 User-Agent 识别操作系统与设备类型
+ * @param {string} rawUa
+ * @returns {{ osName: string|null, deviceType: string }}
+ */
+function detectOsAndDevice(rawUa) {
+  if (/iPad/i.test(rawUa)) {
+    return { osName: 'iPadOS', deviceType: 'tablet' };
+  }
+  if (/iPhone|iPod/i.test(rawUa)) {
+    return { osName: 'iOS', deviceType: 'mobile' };
+  }
+  if (/HarmonyOS/i.test(rawUa)) {
+    return { osName: 'HarmonyOS', deviceType: /Tablet|Pad/i.test(rawUa) ? 'tablet' : 'mobile' };
+  }
+  if (/Android/i.test(rawUa)) {
+    var isTablet = !/Mobile/i.test(rawUa) || /Tablet|Pad/i.test(rawUa);
+    return { osName: 'Android', deviceType: isTablet ? 'tablet' : 'mobile' };
+  }
+  if (/Windows/i.test(rawUa)) {
+    return { osName: 'Windows', deviceType: 'desktop' };
+  }
+  if (/Macintosh|Mac OS X/i.test(rawUa)) {
+    return { osName: 'macOS', deviceType: 'desktop' };
+  }
+  if (/Linux|X11/i.test(rawUa)) {
+    return { osName: 'Linux', deviceType: 'desktop' };
+  }
+  return { osName: null, deviceType: 'unknown' };
+}
+
+/**
+ * 解析追踪请求中的 User-Agent，识别邮件客户端、设备类型、系统及代理保护
+ * @param {string} [ua]
+ * @returns {{ clientName: string, deviceType: string, osName: string|null, isProxy: boolean, proxyName: string|null }}
+ */
+function parseTrackingUserAgent(ua) {
+  var rawUa = typeof ua === 'string' ? ua.trim() : '';
+  if (!rawUa) {
+    return {
+      clientName: '未知客户端',
+      deviceType: 'unknown',
+      osName: null,
+      isProxy: false,
+      proxyName: null
+    };
+  }
+
+  // 1. 优先识别常见邮件隐私代理 / 图片代理 / 预览爬虫
+  if (rawUa === 'Mozilla/5.0') {
+    return {
+      clientName: 'Apple Mail (隐私代理)',
+      deviceType: 'proxy',
+      osName: null,
+      isProxy: true,
+      proxyName: 'Apple Mail 隐私保护'
+    };
+  }
+  if (/GoogleImageProxy/i.test(rawUa)) {
+    return {
+      clientName: 'Gmail',
+      deviceType: 'proxy',
+      osName: null,
+      isProxy: true,
+      proxyName: 'Gmail 图片代理'
+    };
+  }
+  if (/YahooMailProxy/i.test(rawUa)) {
+    return {
+      clientName: 'Yahoo Mail',
+      deviceType: 'proxy',
+      osName: null,
+      isProxy: true,
+      proxyName: 'Yahoo Mail 代理'
+    };
+  }
+  if (/MicrosoftPreview|SafeLinks|Outlook.*Proxy/i.test(rawUa)) {
+    return {
+      clientName: 'Outlook',
+      deviceType: 'proxy',
+      osName: null,
+      isProxy: true,
+      proxyName: 'Outlook 代理'
+    };
+  }
+  if (/Slackbot|Discordbot|TelegramBot|facebookexternalhit|WhatsApp/i.test(rawUa)) {
+    return {
+      clientName: '预览爬虫',
+      deviceType: 'proxy',
+      osName: null,
+      isProxy: true,
+      proxyName: '消息预览代理'
+    };
+  }
+
+  var osAndDevice = detectOsAndDevice(rawUa);
+  var osName = osAndDevice.osName;
+  var deviceType = osAndDevice.deviceType;
+
+  // 2. 常见桌面/移动邮件客户端与国内 App WebView
+  var clientName = null;
+  var appRules = [
+    { pattern: /Thunderbird/i, name: 'Thunderbird', device: 'desktop' },
+    { pattern: /Foxmail/i, name: 'Foxmail', device: 'desktop' },
+    { pattern: /Outlook-iOS/i, name: 'Outlook', os: 'iOS', device: 'mobile' },
+    { pattern: /Outlook-Android/i, name: 'Outlook', os: 'Android', device: 'mobile' },
+    { pattern: /Microsoft Outlook|MSOffice/i, name: 'Outlook', device: 'desktop' },
+    { pattern: /Airmail/i, name: 'Airmail' },
+    { pattern: /Spark/i, name: 'Spark' },
+    { pattern: /MailMaster/i, name: '网易邮箱大师' },
+    { pattern: /QQMail/i, name: 'QQ 邮箱' },
+    { pattern: /wxwork/i, name: '企业微信' },
+    { pattern: /MicroMessenger/i, name: '微信' },
+    { pattern: /DingTalk/i, name: '钉钉' },
+    { pattern: /Lark|Feishu/i, name: '飞书' }
+  ];
+
+  for (var i = 0; i < appRules.length; i++) {
+    var rule = appRules[i];
+    if (rule.pattern.test(rawUa)) {
+      clientName = rule.name;
+      if (rule.os && !osName) osName = rule.os;
+      if (rule.device && deviceType === 'unknown') deviceType = rule.device;
+      break;
+    }
+  }
+
+  // Apple Mail 原生 WebView（含 AppleWebKit 与苹果设备标识，但不带常见浏览器标识）
+  if (
+    !clientName &&
+    /AppleWebKit/i.test(rawUa) &&
+    /Macintosh|iPhone|iPad|iPod/i.test(rawUa) &&
+    !/Chrome|Safari|Firefox|Edg/i.test(rawUa)
+  ) {
+    clientName = 'Apple Mail';
+  }
+
+  // 3. 网页邮箱浏览器兜底识别
+  if (!clientName) {
+    if (/Edg\/|EdgA\/|EdgiOS\//i.test(rawUa)) {
+      clientName = 'Edge';
+    } else if (/OPR\/|Opera/i.test(rawUa)) {
+      clientName = 'Opera';
+    } else if (/Firefox\/|FxiOS\//i.test(rawUa)) {
+      clientName = 'Firefox';
+    } else if (/Chrome\/|CriOS\//i.test(rawUa)) {
+      clientName = 'Chrome';
+    } else if (/Safari\//i.test(rawUa)) {
+      clientName = 'Safari';
+    } else {
+      clientName = '邮件客户端';
+    }
+  }
+
+  return {
+    clientName: clientName,
+    deviceType: deviceType,
+    osName: osName,
+    isProxy: false,
+    proxyName: null
+  };
+}
+
+/**
+ * 统一判断一条 email_logs 记录是否可追踪
+ * @param {object} row
+ * @returns {boolean}
+ */
+function isTrackableLogRow(row) {
+  return Boolean(
+    row &&
+      row.trackable === 1 &&
+      row.tracking_id &&
+      row.status !== 'failed' &&
+      row.status !== 'cancelled' &&
+      row.status !== 'pending'
+  );
+}
+
 module.exports = {
   getTrackingBaseUrl,
   buildTrackingPixelHtml,
   stripTrackingPixels,
   embedTrackingPixel,
-  isSelfPreviewRequest
+  isSelfPreviewRequest,
+  getClientIp,
+  parseTrackingUserAgent,
+  isTrackableLogRow
 };

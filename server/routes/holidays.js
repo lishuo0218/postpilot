@@ -654,7 +654,7 @@ async function sendHolidayGreeting(userId, holidayKey, def) {
 
       await pool.query(
         'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, subject, body_html, status, error_message, tracking_id, trackable, batch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [userId, smtpConfigId, smtpConfig.username, contact.email, subject, personalizedHtml, 'failed', sendErr.message, trackingId, 1, batchId]
+        [userId, smtpConfigId, smtpConfig.username, contact.email, subject, personalizedHtml, 'failed', sendErr.message, null, 0, batchId]
       );
     }
   }

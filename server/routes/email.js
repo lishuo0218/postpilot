@@ -13,8 +13,12 @@ const { authMiddleware } = require('../middleware/auth');
 const {
   embedTrackingPixel,
   stripTrackingPixels,
-  isSelfPreviewRequest
+  isSelfPreviewRequest,
+  getClientIp,
+  parseTrackingUserAgent,
+  isTrackableLogRow
 } = require('../utils/tracking');
+const { queryIpLocation, formatLocation } = require('../utils/ipLocation');
 
 const router = express.Router();
 
@@ -69,18 +73,63 @@ router.get('/track/:trackingId', async (req, res) => {
     // 后台预览（发送详情等）也会渲染已发送正文：这类同源请求不能算作收件人阅读。
     // 前端已剥离像素，这里作为旧缓存前端 / 其他客户端的兜底。
     if (!isSelfPreviewRequest(req)) {
-      // 每次真实拉取像素都计一次阅读（不做时间窗口去重）：
-      // read_count 表示收件人实际打开/加载邮件的次数。
-      // 后台预览已由上面的同源判断过滤，不会污染计数。
-      await pool.query(
-        'UPDATE email_logs ' +
-        'SET is_read = 1, ' +
-        '    read_count = read_count + 1, ' +
-        '    first_read_at = IFNULL(first_read_at, NOW()), ' +
-        '    last_read_at = NOW() ' +
-        'WHERE tracking_id = ? AND trackable = 1',
+      const [rows] = await pool.query(
+        'SELECT id FROM email_logs WHERE tracking_id = ? AND trackable = 1 LIMIT 1',
         [trackingId]
       );
+
+      if (rows.length > 0) {
+        const logId = rows[0].id;
+        // 每次真实拉取像素都计一次阅读（不做时间窗口去重）：
+        // read_count 表示收件人实际打开/加载邮件的次数。
+        // 后台预览已由上面的同源判断过滤，不会污染计数。
+        await pool.query(
+          'UPDATE email_logs ' +
+          'SET is_read = 1, ' +
+          '    read_count = read_count + 1, ' +
+          '    first_read_at = IFNULL(first_read_at, NOW()), ' +
+          '    last_read_at = NOW() ' +
+          'WHERE id = ?',
+          [logId]
+        );
+
+        const clientIp = getClientIp(req);
+        const rawUa = (req.get('user-agent') || '').slice(0, 512);
+        const uaInfo = parseTrackingUserAgent(rawUa);
+
+        const [insertRes] = await pool.query(
+          'INSERT INTO email_tracking_events (email_log_id, tracking_id, ip_address, location, user_agent, client_name, device_type, os_name, is_proxy, proxy_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          [
+            logId,
+            trackingId,
+            clientIp,
+            null,
+            rawUa || null,
+            uaInfo.clientName,
+            uaInfo.deviceType,
+            uaInfo.osName,
+            uaInfo.isProxy ? 1 : 0,
+            uaInfo.proxyName
+          ]
+        );
+
+        const eventId = insertRes && insertRes.insertId;
+        if (eventId && clientIp) {
+          // 异步解析并回填 IP 归属地，避免阻塞 1x1 像素响应
+          queryIpLocation(clientIp)
+            .then(function (info) {
+              const loc = formatLocation(info);
+              if (!loc) return null;
+              return pool.query(
+                'UPDATE email_tracking_events SET location = ? WHERE id = ?',
+                [loc.slice(0, 255), eventId]
+              );
+            })
+            .catch(function (locErr) {
+              console.error('回填阅读追踪 IP 归属地失败:', locErr.message);
+            });
+        }
+      }
     }
   } catch (err) {
     console.error('追踪像素处理失败:', err);
@@ -89,6 +138,7 @@ router.get('/track/:trackingId', async (req, res) => {
   res.set('Content-Type', 'image/png');
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.set('Pragma', 'no-cache');
+  res.set('Cross-Origin-Resource-Policy', 'cross-origin');
   res.send(TRACKING_PIXEL);
 });
 
@@ -469,8 +519,10 @@ router.get('/logs', async (req, res) => {
       var trackableCount = 0;
 
       group.recipients.forEach(function (r) {
-        if (r.trackable === 1 && r.tracking_id) trackableCount++;
-        if (r.trackable === 1 && r.is_read === 1) readCount++;
+        if (isTrackableLogRow(r)) {
+          trackableCount++;
+          if (r.is_read === 1) readCount++;
+        }
       });
 
       group.totalRecipients = totalRecipients;
@@ -495,13 +547,39 @@ router.get('/logs', async (req, res) => {
   }
 });
 
+/**
+ * 批量为追踪收件人列表附带逐次阅读事件总数 event_count
+ * @param {Array<object>} logs
+ * @returns {Promise<Array<object>>}
+ */
+async function attachTrackingEventCounts(logs) {
+  if (!Array.isArray(logs) || logs.length === 0) return logs;
+  const ids = logs.map(function (r) { return r.id; }).filter(Boolean);
+  if (ids.length === 0) return logs;
+
+  const placeholders = ids.map(function () { return '?'; }).join(',');
+  const [counts] = await pool.query(
+    'SELECT email_log_id, COUNT(*) AS event_count FROM email_tracking_events WHERE email_log_id IN (' + placeholders + ') GROUP BY email_log_id',
+    ids
+  );
+
+  const countMap = {};
+  counts.forEach(function (row) {
+    countMap[row.email_log_id] = Number(row.event_count) || 0;
+  });
+
+  return logs.map(function (r) {
+    return Object.assign({}, r, { event_count: countMap[r.id] || 0 });
+  });
+}
+
 // 获取批次追踪详情
 router.get('/logs/tracking/:batchId', async (req, res) => {
   try {
     const { batchId } = req.params;
 
     const [logs] = await pool.query(
-      'SELECT id, to_email, is_read, read_count, first_read_at, last_read_at, trackable, tracking_id FROM email_logs WHERE batch_id = ? AND user_id = ?',
+      'SELECT id, to_email, cc_email, bcc_email, status, error_message, is_read, read_count, first_read_at, last_read_at, trackable, tracking_id FROM email_logs WHERE batch_id = ? AND user_id = ?',
       [batchId, req.user.id]
     );
 
@@ -509,7 +587,8 @@ router.get('/logs/tracking/:batchId', async (req, res) => {
       return res.status(404).json({ error: '记录不存在' });
     }
 
-    res.json({ recipients: logs });
+    const recipients = await attachTrackingEventCounts(logs);
+    res.json({ recipients: recipients });
   } catch (err) {
     console.error('获取追踪详情失败:', err);
     res.status(500).json({ error: '获取追踪详情失败' });
@@ -522,7 +601,7 @@ router.get('/logs/tracking-single/:id', async (req, res) => {
     const { id } = req.params;
 
     const [logs] = await pool.query(
-      'SELECT id, to_email, is_read, read_count, first_read_at, last_read_at, trackable, tracking_id FROM email_logs WHERE id = ? AND user_id = ?',
+      'SELECT id, to_email, cc_email, bcc_email, status, error_message, is_read, read_count, first_read_at, last_read_at, trackable, tracking_id FROM email_logs WHERE id = ? AND user_id = ?',
       [id, req.user.id]
     );
 
@@ -530,10 +609,49 @@ router.get('/logs/tracking-single/:id', async (req, res) => {
       return res.status(404).json({ error: '记录不存在' });
     }
 
-    res.json({ recipients: logs });
+    const recipients = await attachTrackingEventCounts(logs);
+    res.json({ recipients: recipients });
   } catch (err) {
     console.error('获取追踪详情失败:', err);
     res.status(500).json({ error: '获取追踪详情失败' });
+  }
+});
+
+// 获取单条发送记录的逐次阅读追踪事件明细
+router.get('/logs/tracking-events/:logId', async (req, res) => {
+  try {
+    const logId = parseInt(req.params.logId, 10);
+    if (!Number.isInteger(logId) || logId <= 0) {
+      return res.status(400).json({ error: '无效的记录 ID' });
+    }
+
+    const [logs] = await pool.query(
+      'SELECT id, to_email, status, error_message, is_read, read_count, first_read_at, last_read_at, trackable, tracking_id FROM email_logs WHERE id = ? AND user_id = ?',
+      [logId, req.user.id]
+    );
+
+    if (logs.length === 0) {
+      return res.status(404).json({ error: '记录不存在' });
+    }
+
+    const [events] = await pool.query(
+      'SELECT id, read_at, ip_address, location, user_agent, client_name, device_type, os_name, is_proxy, proxy_name FROM email_tracking_events WHERE email_log_id = ? ORDER BY read_at DESC, id DESC LIMIT 100',
+      [logId]
+    );
+
+    const [countRows] = await pool.query(
+      'SELECT COUNT(*) AS total FROM email_tracking_events WHERE email_log_id = ?',
+      [logId]
+    );
+
+    res.json({
+      recipient: logs[0],
+      events: events,
+      total: Number(countRows[0] && countRows[0].total) || 0
+    });
+  } catch (err) {
+    console.error('获取追踪事件明细失败:', err);
+    res.status(500).json({ error: '获取追踪事件明细失败' });
   }
 });
 
