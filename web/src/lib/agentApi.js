@@ -11,6 +11,8 @@
  * - error:       { error }                       错误
  */
 
+import { buildSsoLoginUrl } from './api';
+
 function parseEventBlock(rawEvent) {
   let eventType = '';
   const dataLines = [];
@@ -56,7 +58,7 @@ export async function agentChatStream(messages, options = {}) {
 
   if (res.status === 401) {
     sessionStorage.setItem('sso_redirect_count', '0');
-    window.location.href = '/api/auth/sso/login';
+    window.location.href = buildSsoLoginUrl();
     return new Promise(() => {});
   }
 

@@ -2,7 +2,7 @@
  * 写邮件相关 API
  */
 
-import { api } from './api';
+import { api, buildSsoLoginUrl } from './api';
 
 /**
  * 获取 SMTP 配置列表
@@ -187,7 +187,7 @@ export async function aiChatStream(messages, context = {}, options = {}) {
   if (res.status === 401) {
     // 复用 api.js 的 401 处理逻辑：跳转 SSO（走服务端发起入口，保证 state 落 cookie）
     sessionStorage.setItem('sso_redirect_count', '0');
-    window.location.href = '/api/auth/sso/login';
+    window.location.href = buildSsoLoginUrl();
     return new Promise(() => {});
   }
 

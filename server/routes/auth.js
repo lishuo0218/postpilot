@@ -70,6 +70,29 @@ function escapeHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
+// 仅允许站内相对路径回跳（防止开放重定向与 /api 登录循环）
+function sanitizeRedirectPath(raw) {
+  if (typeof raw !== 'string') return '/';
+  if (!raw || raw.length > 2048) return '/';
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return '/';
+  if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return '/';
+  try {
+    const parsed = new URL(raw, 'https://post.lishuo.top');
+    if (parsed.origin !== 'https://post.lishuo.top') return '/';
+    const normalizedPath = parsed.pathname;
+    if (
+      normalizedPath === '/api' ||
+      normalizedPath.startsWith('/api/') ||
+      normalizedPath === '/login.html'
+    ) {
+      return '/';
+    }
+    return normalizedPath + parsed.search + parsed.hash;
+  } catch (e) {
+    return '/';
+  }
+}
+
 function sendOidcError(res, status, title, message) {
   const color = status === 429 ? '#f39c12' : '#e74c3c';
   // message 可能来自查询参数（IdP 回传），必须转义，防止反射型 HTML 注入（<meta refresh> 跳转 / 钓鱼样式）
@@ -90,12 +113,16 @@ function sendOidcError(res, status, title, message) {
 
 // 等待审批页：自动轮询（meta refresh 重新走 OIDC 静默登录 → 回调复查白名单状态），
 // 管理员批准后下一轮轮询即自动进入系统；不使用内联脚本，规避 CSP nonce 要求
-function sendPendingPage(res, displayName) {
+function sendPendingPage(res, displayName, redirectPath) {
   const safeName = escapeHtml(displayName); // IdP 返回的显示名不可信
+  const safeRedirect = sanitizeRedirectPath(redirectPath);
+  const retryUrl = safeRedirect !== '/'
+    ? '/api/auth/oidc/login?redirect=' + encodeURIComponent(safeRedirect)
+    : '/api/auth/oidc/login';
   res.status(403).send(`
     <!DOCTYPE html>
     <html><head><meta charset="utf-8">
-    <meta http-equiv="refresh" content="20;url=/api/auth/oidc/login">
+    <meta http-equiv="refresh" content="20;url=${escapeHtml(retryUrl)}">
     <title>等待管理员审批</title>
     <style>body{font-family:system-ui;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5;color:#333}
     .card{text-align:center;padding:40px;background:#fff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);max-width:420px}
@@ -126,6 +153,13 @@ router.get('/oidc/login', async (req, res) => {
     res.cookie('oidc_nonce', nonce, cookieOpts);
     res.cookie('oidc_verifier', codeVerifier, cookieOpts);
 
+    const redirectTarget = sanitizeRedirectPath(req.query.redirect);
+    if (redirectTarget !== '/') {
+      res.cookie('oidc_redirect', redirectTarget, cookieOpts);
+    } else {
+      res.clearCookie('oidc_redirect', { path: '/' });
+    }
+
     const params = [
       'response_type=code',
       'client_id=' + encodeURIComponent(OIDC_CLIENT_ID),
@@ -148,8 +182,10 @@ router.get('/oidc/callback', async (req, res) => {
   try {
     const { code, state } = req.query;
     const savedState = req.cookies.oidc_state;
+    const savedRedirect = sanitizeRedirectPath(req.cookies.oidc_redirect);
     res.clearCookie('oidc_state', { path: '/' });
     res.clearCookie('oidc_verifier', { path: '/' });
+    res.clearCookie('oidc_redirect', { path: '/' });
 
     // 认证中心显式拒绝（角色配置不通过等）
     if (!code && req.query.error) {
@@ -245,7 +281,7 @@ router.get('/oidc/callback', async (req, res) => {
     if (accessStatus !== 'approved') {
       console.log('OIDC 登录待审批: sub=' + claimsSub + ' username=' + (claims.preferred_username || ''));
       SecurityLogger.log({ userId: claimsSub, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'pending_approval', sub: claimsSub }, success: false }).catch(function () {});
-      return sendPendingPage(res, claims.preferred_username || claims.name || ('id=' + claimsSub));
+      return sendPendingPage(res, claims.preferred_username || claims.name || ('id=' + claimsSub), savedRedirect);
     }
 
     // 签发本地 JWT —— payload 与旧 SSO /sso/callback 完全一致，业务层零感知
@@ -276,7 +312,7 @@ router.get('/oidc/callback', async (req, res) => {
 
     console.log('OIDC 登录成功: ' + ssoUser.username + ' (id=' + ssoUser.id + ' role=' + ssoUser.role + ')');
     SecurityLogger.log({ userId: ssoUser.id, eventType: SecurityEvents.LOGIN_SUCCESS, req, details: { method: 'oidc', username: ssoUser.username, role: ssoUser.role } }).catch(function () {});
-    res.redirect('/');
+    res.redirect(savedRedirect);
   } catch (err) {
     console.error('OIDC回调失败:', err.message);
     sendOidcError(res, 502, '认证服务异常', '登录回调处理失败，请稍后重试');
@@ -287,7 +323,11 @@ router.get('/oidc/callback', async (req, res) => {
 // 登录必须经由此入口，禁止前端直接拼接认证中心URL（否则state无法落cookie、回调校验必然失败）
 router.get('/sso/login', async (req, res) => {
   // 旧 SSO 链路已随统一认证硬下线移除：登录入口固定走 OIDC 授权码链路（端点名保留为前端兼容别名）
-  res.redirect('/api/auth/oidc/login');
+  const redirectTarget = sanitizeRedirectPath(req.query.redirect);
+  const targetUrl = redirectTarget !== '/'
+    ? '/api/auth/oidc/login?redirect=' + encodeURIComponent(redirectTarget)
+    : '/api/auth/oidc/login';
+  res.redirect(targetUrl);
 });
 
 // ====== Back-Channel Logout：认证中心服务端登出通知 ======

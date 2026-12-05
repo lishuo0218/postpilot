@@ -133,7 +133,8 @@ app.use('/api/auth', authRoutes);
 
 // 登录页统一走服务端SSO发起入口（由后端生成state/nonce，回调强制校验）
 app.get('/login.html', (req, res) => {
-  res.redirect('/api/auth/sso/login');
+  const redirect = typeof req.query.redirect === 'string' && req.query.redirect ? req.query.redirect : '';
+  res.redirect(redirect ? '/api/auth/sso/login?redirect=' + encodeURIComponent(redirect) : '/api/auth/sso/login');
 });
 
 app.use('/api/smtp', smtpRoutes);

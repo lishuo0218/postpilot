@@ -11,6 +11,22 @@ const SSO_REDIRECT_KEY = 'sso_redirect_count';
 const SSO_BASE = 'https://auth.ubte.cn';
 
 /**
+ * 构造带当前站内回跳地址的 SSO 登录入口 URL
+ * @param {string} [redirectPath] - 可选的站内相对路径，默认取当前页面路径+查询+哈希
+ * @returns {string}
+ */
+export function buildSsoLoginUrl(redirectPath) {
+  const target =
+    typeof redirectPath === 'string'
+      ? redirectPath
+      : window.location.pathname + window.location.search + window.location.hash;
+  if (!target || target === '/') {
+    return '/api/auth/sso/login';
+  }
+  return '/api/auth/sso/login?redirect=' + encodeURIComponent(target);
+}
+
+/**
  * 跳转到 SSO 登录页
  * 走本系统服务端入口 /api/auth/sso/login，由后端生成并下发 state/nonce cookie，
  * 回调时强制校验（前端直拼认证中心 URL 会导致 state 无法落 cookie）
@@ -31,7 +47,7 @@ function redirectToSSO() {
     return;
   }
   sessionStorage.setItem(SSO_REDIRECT_KEY, String(count + 1));
-  window.location.href = '/api/auth/sso/login';
+  window.location.href = buildSsoLoginUrl();
 }
 
 /**
@@ -93,9 +109,10 @@ export async function api(url, options = {}) {
 
 /**
  * SSO 登录入口：跳转统一认证服务（经本系统服务端发起，携带 state/nonce）
+ * @param {string} [redirectPath] - 登录后回跳的站内相对路径
  */
-export function login() {
-  window.location.href = '/api/auth/sso/login';
+export function login(redirectPath) {
+  window.location.href = buildSsoLoginUrl(redirectPath);
 }
 
 /**
