@@ -106,9 +106,13 @@ ENCRYPTION_KEY=32位十六进制   # openssl rand -hex 16
 PORT=2269
 ```
 
-启动：
+构建前端并启动：
 
 ```bat
+cd web
+npm install
+npm run build   :: 产物输出到 ../public/
+cd ..
 npm start
 ```
 
@@ -116,12 +120,10 @@ npm start
 
 **AI 配置**：登录后进入「系统配置 → AI 配置」，填写 API 地址、模型名、API Key，保存后可点「测试连接」。Key 加密后存入 `ai_configs` 表。
 
-**前端开发（可选）**：仓库 `public/` 已包含构建产物，直接 `npm start` 即可使用。需要改前端时：
+**前端开发（可选）**：需要本地调试前端时：
 
 ```bat
 cd web
-npm install
-npm run build   :: 产物输出到 ../public/
 npm run dev     :: 热更新开发，http://localhost:5173，/api 代理到 2269
 ```
 
@@ -150,7 +152,7 @@ postoffice/
 │  ├─ middleware/             # auth / csrf / rateLimit / validators
 │  └─ scripts/seed-demo.js    # 虚构演示数据
 ├─ web/                       # React + Vite 源码（构建到 ../public）
-├─ public/                    # 前端构建产物（Express 静态托管）
+├─ public/                    # 前端构建产物（由 web/ 构建生成，已加入 .gitignore）
 ├─ docs/                      # 部署、数据库、服务 API 文档
 └─ .env.example               # 环境变量模板（不含真实值）
 ```

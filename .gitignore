@@ -45,6 +45,7 @@ desktop.ini
 # 构建输出
 dist/
 build/
+/public/
 
 # 缓存
 .cache/
