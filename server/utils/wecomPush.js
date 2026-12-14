@@ -16,7 +16,7 @@ const MAX_RETRIES = RETRY_INTERVALS_MINUTES.length;
 let retryTimerId = null;
 const RETRY_CHECK_INTERVAL_MS = 60 * 1000; // 每分钟检查一次
 
-// access_token 缓存：corpId -> { token, expireAt }
+// access_token 按企业 ID 和应用 Secret 隔离。
 const tokenCache = new Map();
 
 // 企业微信 API 基础地址
@@ -74,6 +74,10 @@ async function getDecryptedCorpSecret(userId) {
   }
 }
 
+function getTokenCacheKey(corpId, corpSecret) {
+  return crypto.createHash('sha256').update(JSON.stringify([corpId, corpSecret])).digest('hex');
+}
+
 /**
  * 获取企业微信 access_token（带缓存）
  * @param {string} corpId - 企业ID
@@ -81,7 +85,7 @@ async function getDecryptedCorpSecret(userId) {
  * @returns {Promise<string|null>}
  */
 async function getAccessToken(corpId, corpSecret) {
-  const cacheKey = corpId;
+  const cacheKey = getTokenCacheKey(corpId, corpSecret);
   const cached = tokenCache.get(cacheKey);
   const now = Date.now();
   // 提前 5 分钟过期，避免边界问题
@@ -147,11 +151,18 @@ async function sendWecomMessage(params) {
   if (!resp) {
     return { success: false, error: '企业微信接口无响应' };
   }
-  // errcode=0 表示成功；部分错误码（如 42001 token 过期）需要重新获取
   if (resp.errcode !== 0) {
-    // token 过期，清除缓存让下次重新获取
     if (resp.errcode === 40014 || resp.errcode === 42001) {
-      tokenCache.delete(corpId);
+      const cacheKey = getTokenCacheKey(corpId, corpSecret);
+      if (tokenCache.get(cacheKey)?.token === accessToken) {
+        tokenCache.delete(cacheKey);
+      }
+    }
+    if (resp.errcode === 301002) {
+      return {
+        success: false,
+        error: '企业微信拒绝访问指定应用（301002）。请确认应用 Agent ID 和应用 Secret 来自同一个企业微信自建应用，保存后再测试。'
+      };
     }
     return { success: false, error: resp.errmsg || ('errcode=' + resp.errcode) };
   }
