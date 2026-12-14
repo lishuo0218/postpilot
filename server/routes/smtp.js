@@ -2,7 +2,7 @@ const express = require('express');
 const { pool } = require('../config/database');
 const { encrypt, decrypt } = require('../utils/encryption');
 const { authMiddleware } = require('../middleware/auth');
-const { getWecomPushSettings, sendTestPush } = require('../utils/wecomPush');
+const { getWecomPushSettings, sendTestPush, WECOM_MESSAGE_MODES } = require('../utils/wecomPush');
 const { startIdleForUser, stopIdleForAccount } = require('../utils/inboxIdle');
 const { createSmtpTransport } = require('../utils/smtpTransport');
 const { assertPublicImapHost, assertPublicSmtpHost } = require('../utils/netGuard');
@@ -345,7 +345,14 @@ router.get('/wecom-push/settings', async (req, res) => {
 // 保存企业微信推送配置
 router.post('/wecom-push/settings', async (req, res) => {
   try {
-    const { wecom_push_enabled, wecom_corp_id, wecom_agent_id, wecom_corp_secret, wecom_to_user, wecom_ai_model } = req.body;
+    const {
+      wecom_push_enabled, wecom_corp_id, wecom_agent_id, wecom_corp_secret, wecom_to_user,
+      wecom_ai_model, wecom_message_mode
+    } = req.body;
+
+    if (wecom_message_mode !== undefined && !Object.values(WECOM_MESSAGE_MODES).includes(wecom_message_mode)) {
+      return res.status(400).json({ error: '无效的推送消息模式' });
+    }
 
     // 开启推送时校验必填项
     if (wecom_push_enabled) {
@@ -362,6 +369,7 @@ router.post('/wecom-push/settings', async (req, res) => {
     const agentIdVal = (wecom_agent_id || '').trim() || null;
     const toUserVal = (wecom_to_user || '').trim() || null;
     const aiModelVal = (wecom_ai_model || '').trim() || null;
+    const modeVal = wecom_message_mode ?? null;
 
     // wecom_to_user 是回调时反查用户的唯一键（findUserByWechatId），不允许跨用户重复绑定，
     // 否则一个企微账号发来的指令会操作另一个用户的邮箱
@@ -379,14 +387,25 @@ router.post('/wecom-push/settings', async (req, res) => {
     if (wecom_corp_secret && wecom_corp_secret.trim()) {
       const { encrypted, iv } = encrypt(wecom_corp_secret.trim());
       await pool.query(
-        'INSERT INTO inbox_settings (user_id, wecom_push_enabled, wecom_corp_id, wecom_agent_id, wecom_corp_secret_encrypted, wecom_encryption_iv, wecom_to_user, wecom_ai_model) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE wecom_push_enabled = ?, wecom_corp_id = ?, wecom_agent_id = ?, wecom_corp_secret_encrypted = ?, wecom_encryption_iv = ?, wecom_to_user = ?, wecom_ai_model = ?',
-        [req.user.id, enabledVal, corpIdVal, agentIdVal, encrypted, iv, toUserVal, aiModelVal, enabledVal, corpIdVal, agentIdVal, encrypted, iv, toUserVal, aiModelVal]
+        `INSERT INTO inbox_settings
+           (user_id, wecom_push_enabled, wecom_corp_id, wecom_agent_id, wecom_corp_secret_encrypted, wecom_encryption_iv, wecom_to_user, wecom_ai_model, wecom_message_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 'personal'))
+         ON DUPLICATE KEY UPDATE wecom_push_enabled = ?, wecom_corp_id = ?, wecom_agent_id = ?,
+           wecom_corp_secret_encrypted = ?, wecom_encryption_iv = ?, wecom_to_user = ?, wecom_ai_model = ?,
+           wecom_message_mode = COALESCE(?, wecom_message_mode)`,
+        [req.user.id, enabledVal, corpIdVal, agentIdVal, encrypted, iv, toUserVal, aiModelVal, modeVal,
+          enabledVal, corpIdVal, agentIdVal, encrypted, iv, toUserVal, aiModelVal, modeVal]
       );
     } else {
       // 未传 corp_secret，保留原密码
       await pool.query(
-        'INSERT INTO inbox_settings (user_id, wecom_push_enabled, wecom_corp_id, wecom_agent_id, wecom_to_user, wecom_ai_model) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE wecom_push_enabled = ?, wecom_corp_id = ?, wecom_agent_id = ?, wecom_to_user = ?, wecom_ai_model = ?',
-        [req.user.id, enabledVal, corpIdVal, agentIdVal, toUserVal, aiModelVal, enabledVal, corpIdVal, agentIdVal, toUserVal, aiModelVal]
+        `INSERT INTO inbox_settings
+           (user_id, wecom_push_enabled, wecom_corp_id, wecom_agent_id, wecom_to_user, wecom_ai_model, wecom_message_mode)
+         VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, 'personal'))
+         ON DUPLICATE KEY UPDATE wecom_push_enabled = ?, wecom_corp_id = ?, wecom_agent_id = ?,
+           wecom_to_user = ?, wecom_ai_model = ?, wecom_message_mode = COALESCE(?, wecom_message_mode)`,
+        [req.user.id, enabledVal, corpIdVal, agentIdVal, toUserVal, aiModelVal, modeVal,
+          enabledVal, corpIdVal, agentIdVal, toUserVal, aiModelVal, modeVal]
       );
     }
 

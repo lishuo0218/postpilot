@@ -537,7 +537,8 @@ async function initDatabase() {
       { name: 'wecom_agent_id', def: 'VARCHAR(50) DEFAULT NULL' },
       { name: 'wecom_corp_secret_encrypted', def: 'TEXT DEFAULT NULL' },
       { name: 'wecom_encryption_iv', def: 'VARCHAR(64) DEFAULT NULL' },
-      { name: 'wecom_to_user', def: 'VARCHAR(255) DEFAULT NULL' }
+      { name: 'wecom_to_user', def: 'VARCHAR(255) DEFAULT NULL' },
+      { name: 'wecom_message_mode', def: "ENUM('personal', 'enterprise') NOT NULL DEFAULT 'personal'" }
     ];
     const [inboxSettingsCols3] = await connection.query(`SHOW COLUMNS FROM inbox_settings`);
     const inboxSettingsColNames3 = inboxSettingsCols3.map(function (c) { return c.Field; });

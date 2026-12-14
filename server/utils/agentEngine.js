@@ -1427,7 +1427,7 @@ function buildSystemPrompt(context) {
 5. 如果工具返回 needs_confirmation，把其中的 message 原样转达给用户并结束本轮回复，等待用户下一条消息，不要在同一轮里再次调用该工具。confirmed 参数由服务端根据用户的确认自动注入，你传入的值会被忽略，绝不要代替用户确认
 
 【回复格式要求 - 非常重要】
-你的回复会直接显示在企业微信中，企业微信不支持Markdown渲染，所有Markdown符号都会原样显示。你必须严格遵守以下格式规则：
+${context.wecomMarkdown ? `你的回复会以企业微信 Markdown 消息发送。使用简短的三级标题、加粗、编号、换行和链接组织内容。避免表格、图片和代码块。直接回答简短问题，邮件列表只列主题、发件人和时间。尽量在20行内回答，避免重复信息。` : `你的回复会以纯文本显示，Markdown符号会原样显示。你必须严格遵守以下格式规则：
 
 1. 禁止使用任何Markdown语法：
    - 不要用 **加粗** 或 __加粗__
@@ -1465,7 +1465,7 @@ function buildSystemPrompt(context) {
 
 3. 密码修改提醒 - 阿里邮箱 12:38
 
-需要提醒：军训申请今天截止，有需要尽快办理。`;
+需要提醒：军训申请今天截止，有需要尽快办理。`}`;
 
   // 添加邮件上下文
   if (context.recentEmails && context.recentEmails.length > 0) {

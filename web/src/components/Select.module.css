@@ -292,6 +292,15 @@
   white-space: nowrap;
 }
 
+.optionDescription {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  white-space: normal;
+}
+
 .optionCheck {
   flex-shrink: 0;
   display: inline-flex;

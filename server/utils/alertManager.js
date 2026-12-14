@@ -1,6 +1,9 @@
 const { pool } = require('../config/database');
 const { EmailCodeUtil } = require('./emailCode');
-const { getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage } = require('./wecomPush');
+const {
+  getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage,
+  WECOM_MESSAGE_MODES, WECOM_CONTENT_BYTE_LIMIT, truncateUtf8
+} = require('./wecomPush');
 const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 
 // 告警冷却时间（毫秒）：30 分钟
@@ -102,14 +105,21 @@ async function notifyWecom(userId, title, content) {
     const corpSecret = await getDecryptedCorpSecret(userId);
     if (!corpSecret) return false;
 
-    const fullContent = '【安全告警】\n\n' + title + '\n\n' + content + '\n\n时间：' + formatDateTime(new Date());
+    const time = formatDateTime(new Date());
+    let message = { content: '【安全告警】\n\n' + title + '\n\n' + content + '\n\n时间：' + time };
+    if (settings.wecom_message_mode === WECOM_MESSAGE_MODES.ENTERPRISE) {
+      const heading = '### 安全告警\n\n**' + truncateUtf8(title || '安全通知', 240, '…') + '**\n\n';
+      const footer = '\n\n> 时间：' + time;
+      const bodyLimit = WECOM_CONTENT_BYTE_LIMIT - Buffer.byteLength(heading + footer);
+      message = { msgtype: 'markdown', content: heading + truncateUtf8(content || '', bodyLimit, '…') + footer };
+    }
 
     const result = await sendWecomMessage({
       corpId: settings.wecom_corp_id,
       corpSecret: corpSecret,
       agentId: settings.wecom_agent_id,
       toUser: settings.wecom_to_user,
-      content: fullContent
+      ...message
     });
 
     return result.success;

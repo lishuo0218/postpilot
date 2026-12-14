@@ -1,6 +1,9 @@
 const crypto = require('crypto');
 const { pool } = require('../config/database');
-const { getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage, generateEmailViewUrl } = require('./wecomPush');
+const {
+  getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage, generateEmailViewUrl, pushInboxEmail, buildEmailNotificationContent,
+  WECOM_MESSAGE_MODES, WECOM_CONTENT_BYTE_LIMIT, truncateUtf8
+} = require('./wecomPush');
 const { decrypt } = require('./encryption');
 const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 const { syncReadStatusToServer, deleteEmailsFromServer } = require('./inboxSync');
@@ -44,7 +47,6 @@ const CONVERSATION_TTL_MS = 30 * 60 * 1000; // 30分钟不活跃则过期
 // 格式: { msgId: { content, userId, expireAt } }
 const fullMessageStore = new Map();
 const FULL_MESSAGE_TTL_MS = 30 * 60 * 1000; // 30分钟有效
-const WECOM_TEXT_BYTE_LIMIT = 2048; // 企业微信文本消息字节上限
 
 // Agent 提问等待状态（ask_user 工具触发后，等待用户回答）
 // 格式: { userId: { question, options, multiSelect, expireAt } }
@@ -645,7 +647,7 @@ function getFullMessage(msgId, userId, sign) {
 /**
  * 回复用户消息
  */
-async function replyToUser(userId, text) {
+async function replyToUser(userId, text, markdownContent) {
   try {
     const settings = await getWecomPushSettings(userId);
     if (!settings.wecom_push_enabled || !settings.wecom_corp_id || !settings.wecom_agent_id || !settings.has_secret) {
@@ -659,52 +661,32 @@ async function replyToUser(userId, text) {
       return;
     }
 
-    // 内容过长时截断并生成查看链接（按字节数计算，确保不超企业微信限制）
-    let sendContent = text;
-    if (text) {
-      const textBytes = Buffer.byteLength(text, 'utf8');
-      if (textBytes > WECOM_TEXT_BYTE_LIMIT) {
-        const viewUrl = storeFullMessage(text, userId);
-        if (viewUrl) {
-          // 截断提示 + 链接的固定部分
-          const truncSuffix = '\n\n...(内容过长已截断)\n查看完整内容：' + viewUrl;
-          const suffixBytes = Buffer.byteLength(truncSuffix, 'utf8');
-          // 留出后缀的字节空间，按字符逐步截断
-          const maxContentBytes = WECOM_TEXT_BYTE_LIMIT - suffixBytes;
-          let truncated = '';
-          let currentBytes = 0;
-          for (let i = 0; i < text.length; i++) {
-            const charBytes = Buffer.byteLength(text[i], 'utf8');
-            if (currentBytes + charBytes > maxContentBytes) break;
-            truncated += text[i];
-            currentBytes += charBytes;
-          }
-          sendContent = truncated + truncSuffix;
-        } else {
-          // 无链接时，直接按字节截断
-          let truncated = '';
-          let currentBytes = 0;
-          const truncNotice = '\n\n...(内容过长已截断)';
-          const noticeBytes = Buffer.byteLength(truncNotice, 'utf8');
-          const maxContentBytes = WECOM_TEXT_BYTE_LIMIT - noticeBytes;
-          for (let i = 0; i < text.length; i++) {
-            const charBytes = Buffer.byteLength(text[i], 'utf8');
-            if (currentBytes + charBytes > maxContentBytes) break;
-            truncated += text[i];
-            currentBytes += charBytes;
-          }
-          sendContent = truncated + truncNotice;
+    const useMarkdown = settings.wecom_message_mode === WECOM_MESSAGE_MODES.ENTERPRISE && !!markdownContent;
+    let sendContent = useMarkdown ? markdownContent : text;
+    if (sendContent && Buffer.byteLength(sendContent, 'utf8') > WECOM_CONTENT_BYTE_LIMIT) {
+      const viewUrl = storeFullMessage(sendContent, userId);
+      const notice = '\n\n...(内容过长已截断)';
+      let suffix = notice;
+      if (viewUrl) {
+        const link = useMarkdown ? '\n\n[查看完整内容](' + viewUrl + ')' : '\n查看完整内容：' + viewUrl;
+        if (Buffer.byteLength(notice + link, 'utf8') < WECOM_CONTENT_BYTE_LIMIT) {
+          suffix += link;
         }
       }
+      sendContent = truncateUtf8(sendContent, WECOM_CONTENT_BYTE_LIMIT, suffix);
     }
 
-    await sendWecomMessage({
+    const result = await sendWecomMessage({
       corpId: settings.wecom_corp_id,
       corpSecret: corpSecret,
       agentId: settings.wecom_agent_id,
       toUser: settings.wecom_to_user,
+      msgtype: useMarkdown ? 'markdown' : 'text',
       content: sendContent
     });
+    if (!result.success) {
+      console.error('回复企业微信消息失败:', result.error);
+    }
   } catch (err) {
     console.error('回复企业微信消息失败:', err.message);
   }
@@ -1033,28 +1015,35 @@ ${body.substring(0, 2000)}
     return;
   }
 
+  const recipient = email.from_email || email.reply_to_email;
+  const subject = email.subject ? 'Re: ' + email.subject : 'Re: (无主题)';
+
   // 进入回复确认会话
   sessionStore.set(userId, {
     state: 'reply_confirm',
     data: {
       emailId: emailId,
-      recipient: email.from_email || email.reply_to_email,
-      subject: email.subject ? 'Re: ' + email.subject : 'Re: (无主题)',
+      recipient: recipient,
+      subject: subject,
       replyText: replyText
     },
     expireAt: Date.now() + SESSION_TTL_MS
   });
 
   let preview = '🤖 AI回复建议\n\n';
-  preview += '收件人：' + (email.from_email || email.reply_to_email || '未知') + '\n';
-  preview += '主题：' + (email.subject ? 'Re: ' + email.subject : 'Re: (无主题)') + '\n';
+  preview += '收件人：' + (recipient || '未知') + '\n';
+  preview += '主题：' + subject + '\n';
   preview += '\n--- 回复内容 ---\n' + replyText;
   preview += '\n\n--- 操作 ---';
   preview += '\n• 回复「确认」直接发送此回复';
   preview += '\n• 回复「修改」+ 新内容替换回复内容';
   preview += '\n• 回复「取消」放弃回复';
 
-  await replyToUser(userId, preview);
+  const markdown = '### AI 回复建议\n\n' +
+    '**收件人**：' + (recipient || '未知') + '\n\n' +
+    '**主题**：' + subject + '\n\n' +
+    replyText + '\n\n**操作**：回复「确认」发送、「修改 新内容」替换，或「取消」放弃。';
+  await replyToUser(userId, preview, markdown);
 }
 
 /**
@@ -1148,7 +1137,10 @@ ${body.substring(0, 2000)}
     expireAt: Date.now() + CONTEXT_TTL_MS
   });
 
-  await replyToUser(userId, content);
+  let markdown = '### AI 深度分析（邮件 ' + emailId + '）\n\n' + analysisResult +
+    '\n\n**快捷操作**：回复「回复」「原文」「已读」或「删除」（2 分钟内有效）。';
+  if (viewUrl) markdown += '\n\n[查看原邮件](' + viewUrl + ')';
+  await replyToUser(userId, content, markdown);
 }
 
 /**
@@ -1756,6 +1748,7 @@ async function handleSummary(userId, wechatUserId, args) {
  */
 async function handleAgentMessage(userId, wechatUserId, content) {
   try {
+    const settings = await getWecomPushSettings(userId);
     // 收集上下文信息
     const [recentEmails] = await pool.query(
       'SELECT id, subject, from_name, from_email, received_at, is_read FROM inbox_emails WHERE user_id = ? ORDER BY received_at DESC LIMIT 5',
@@ -1782,6 +1775,7 @@ async function handleAgentMessage(userId, wechatUserId, content) {
       recentEmails: recentEmails,
       unreadCount: unreadResult[0].count,
       currentEmailId: currentEmailId,
+      wecomMarkdown: settings.wecom_message_mode === WECOM_MESSAGE_MODES.ENTERPRISE,
       conversationHistory: conversationHistory.map(function (msg) {
         return { role: msg.role, content: msg.content };
       }),
@@ -1803,7 +1797,7 @@ async function handleAgentMessage(userId, wechatUserId, content) {
       });
       addConversationMessage(userId, 'user', content);
       addConversationMessage(userId, 'assistant', result.content);
-      await replyToUser(userId, result.content);
+      await replyToUser(userId, result.content, result.content);
       return;
     }
 
@@ -1813,7 +1807,7 @@ async function handleAgentMessage(userId, wechatUserId, content) {
       addConversationMessage(userId, 'assistant', result.content);
 
       // 发送回复
-      await replyToUser(userId, result.content);
+      await replyToUser(userId, result.content, result.content);
     }
   } catch (err) {
     console.error('Agent处理失败:', err.message);
@@ -1831,6 +1825,7 @@ async function handleAiCommand(userId, wechatUserId, content) {
       await replyToUser(userId, '未识别的指令。回复「帮助」查看可用指令，或配置AI后使用自然语言。');
       return;
     }
+    const settings = await getWecomPushSettings(userId);
 
     const [recentEmails] = await pool.query(
       'SELECT id, subject, from_name, from_email, received_at, is_read FROM inbox_emails WHERE user_id = ? ORDER BY received_at DESC LIMIT 5',
@@ -1906,8 +1901,11 @@ async function handleAiCommand(userId, wechatUserId, content) {
 
     // 构建消息列表（含对话记忆）
     const conversationHistory = getConversationHistory(userId);
+    const markdownHint = settings.wecom_message_mode === WECOM_MESSAGE_MODES.ENTERPRISE
+      ? '\n- 自然语言回复可用简短标题、加粗、编号和链接组织内容。操作意图仍按 JSON 返回。'
+      : '';
     const messages = [
-      { role: 'system', content: systemPrompt + emailContext + currentEmailContext }
+      { role: 'system', content: systemPrompt + markdownHint + emailContext + currentEmailContext }
     ];
 
     // 添加对话历史
@@ -1964,7 +1962,7 @@ async function handleAiCommand(userId, wechatUserId, content) {
       // 不是JSON，作为自然语言回复
     }
 
-    await replyToUser(userId, trimmedReply);
+    await replyToUser(userId, trimmedReply, trimmedReply);
   } catch (err) {
     console.error('AI处理指令失败:', err.message);
     await replyToUser(userId, '处理失败，请使用指令操作。回复「帮助」查看指令列表。');
@@ -2015,10 +2013,11 @@ async function aiPolish(userId, rawText) {
  * @returns {Promise<{success: boolean, error?: string}>}
  */
 async function analyzeAndPushNewEmail(userId, emailData) {
-  const aiConfig = await getAiConfig(userId);
-
   // 获取推送配置
   const settings = await getWecomPushSettings(userId);
+  if (settings.wecom_message_mode === WECOM_MESSAGE_MODES.ENTERPRISE) {
+    return pushInboxEmail(userId, emailData.id);
+  }
   if (!settings.wecom_push_enabled) {
     return { success: false, error: '未开启企业微信推送' };
   }
@@ -2031,6 +2030,7 @@ async function analyzeAndPushNewEmail(userId, emailData) {
     return { success: false, error: '解密 corp_secret 失败' };
   }
 
+  const aiConfig = await getAiConfig(userId);
   let pushContent = '';
 
   if (aiConfig) {
@@ -2041,14 +2041,14 @@ async function analyzeAndPushNewEmail(userId, emailData) {
     }
     if (!body) body = '(无正文)';
 
-    const analyzePrompt = `请分析以下邮件的重要性，并生成一句话摘要。
+    const analyzePrompt = `请分析以下邮件的重要性。
 
 邮件主题：${emailData.subject || '(无主题)'}
 发件人：${emailData.from_name || emailData.from_email || '未知'}
 正文（前500字）：${(body || '').substring(0, 500)}
 
 请严格按以下JSON格式返回（不要添加其他内容）：
-{"importance": "high/medium/low", "summary": "一句话摘要"}
+{"importance": "high/medium/low"}
 
 重要性判断标准：
 - high：紧急事务、需立即处理、来自重要联系人、涉及截止日期
@@ -2066,7 +2066,6 @@ async function analyzeAndPushNewEmail(userId, emailData) {
         if (jsonMatch) {
           const analysis = JSON.parse(jsonMatch[0]);
           const importance = analysis.importance || 'medium';
-          const summary = analysis.summary || '';
 
           const subject = emailData.subject || '(无主题)';
           const fromStr = emailData.from_name
@@ -2075,12 +2074,11 @@ async function analyzeAndPushNewEmail(userId, emailData) {
           const dateStr = emailData.received_at ? formatDateTime(new Date(emailData.received_at)) : '';
 
           if (importance === 'high') {
-            // 高重要性：推送AI摘要
+            // 高重要性：突出显示通知
             pushContent = '🔴【重要新邮件】\n\n';
             pushContent += '主题：' + subject + '\n';
             pushContent += '发件人：' + fromStr + '\n';
             if (dateStr) pushContent += '时间：' + dateStr + '\n';
-            if (summary) pushContent += '\n🤖 AI摘要：' + summary + '\n';
             pushContent += '\n⚡ 重要程度：高\n';
             pushContent += '请及时处理！回复「邮件 ' + emailData.id + '」查看详情';
             // 添加网页查看链接
@@ -2113,31 +2111,7 @@ async function analyzeAndPushNewEmail(userId, emailData) {
 
   // AI未配置或分析失败，使用默认推送格式
   if (!pushContent) {
-    const subject = emailData.subject || '(无主题)';
-    const fromStr = emailData.from_name
-      ? emailData.from_name + ' <' + (emailData.from_email || '') + '>'
-      : (emailData.from_email || '未知');
-    const dateStr = emailData.received_at ? formatDateTime(new Date(emailData.received_at)) : '';
-
-    let body = emailData.body_text;
-    if (!body && emailData.body_html) {
-      body = htmlToText(emailData.body_html);
-    }
-    if (!body) body = '(无正文)';
-    if (body.length > 800) {
-      body = body.substring(0, 800) + '\n\n...(正文过长已截断)';
-    }
-
-    pushContent = '【收到新邮件】\n\n';
-    pushContent += '主题：' + subject + '\n';
-    pushContent += '发件人：' + fromStr + '\n';
-    if (dateStr) pushContent += '时间：' + dateStr + '\n';
-    pushContent += '\n--- 正文 ---\n' + body;
-    // 添加网页查看链接
-    const viewUrlDefault = generateEmailViewUrl(emailData.id, userId);
-    if (viewUrlDefault) {
-      pushContent += '\n\n🔗 在网页中查看：' + viewUrlDefault;
-    }
+    pushContent = buildEmailNotificationContent(emailData, userId);
   }
 
   const result = await sendWecomMessage({

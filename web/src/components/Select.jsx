@@ -10,9 +10,10 @@
  * - 点击外部关闭、无障碍（aria-* 属性）
  *
  * @param {Object} props
- * @param {Array} props.options 选项数组，每项 { value, label, searchableText? }
+ * @param {Array} props.options 选项数组，每项 { value, label, description?, searchableText? }
  *   - value: 选项值（唯一）
  *   - label: 显示内容（字符串或 React 节点）
+ *   - description: 可选，仅在展开的下拉菜单中显示
  *   - searchableText: 可选，搜索时匹配的文本（默认用 label 的字符串形式）
  * @param {string|number} props.value 当前选中的值
  * @param {Function} props.onChange 选择回调 (value) => void
@@ -313,7 +314,10 @@ export function Select({
                       role="option"
                       aria-selected={isSelected}
                     >
-                      <span className={styles.optionLabel}>{opt.label}</span>
+                      <span className={styles.optionLabel}>
+                        {opt.label}
+                        {opt.description && <span className={styles.optionDescription}>{opt.description}</span>}
+                      </span>
                       {isSelected && (
                         <span className={styles.optionCheck}>
                           <Icon name="check" size={13} />

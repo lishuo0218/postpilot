@@ -21,16 +21,17 @@ const tokenCache = new Map();
 
 // 企业微信 API 基础地址
 const WECOM_API_BASE = 'qyapi.weixin.qq.com';
-
-// 推送正文最大长度（超过自动截断）
-const MAX_BODY_LENGTH = 1500;
+const WECOM_MESSAGE_MODES = Object.freeze({ PERSONAL: 'personal', ENTERPRISE: 'enterprise' });
+const WECOM_CONTENT_BYTE_LIMIT = 2048;
+const TEXT_CARD_TITLE_BYTES = 128;
+const TEXT_CARD_URL_BYTES = 2048;
 
 /**
  * 获取用户的企业微信推送设置
  */
 async function getWecomPushSettings(userId) {
   const [rows] = await pool.query(
-    'SELECT wecom_push_enabled, wecom_corp_id, wecom_agent_id, wecom_corp_secret_encrypted, wecom_encryption_iv, wecom_to_user FROM inbox_settings WHERE user_id = ?',
+    'SELECT wecom_push_enabled, wecom_corp_id, wecom_agent_id, wecom_corp_secret_encrypted, wecom_encryption_iv, wecom_to_user, wecom_message_mode FROM inbox_settings WHERE user_id = ?',
     [userId]
   );
   if (rows.length === 0) {
@@ -39,6 +40,7 @@ async function getWecomPushSettings(userId) {
       wecom_corp_id: null,
       wecom_agent_id: null,
       wecom_to_user: null,
+      wecom_message_mode: WECOM_MESSAGE_MODES.PERSONAL,
       has_secret: false
     };
   }
@@ -48,6 +50,7 @@ async function getWecomPushSettings(userId) {
     wecom_corp_id: r.wecom_corp_id || null,
     wecom_agent_id: r.wecom_agent_id || null,
     wecom_to_user: r.wecom_to_user || null,
+    wecom_message_mode: r.wecom_message_mode || WECOM_MESSAGE_MODES.PERSONAL,
     has_secret: !!(r.wecom_corp_secret_encrypted && r.wecom_encryption_iv)
   };
 }
@@ -102,13 +105,28 @@ async function getAccessToken(corpId, corpSecret) {
 
 /**
  * 发送企业微信应用消息
- * @param {object} params - { corpId, corpSecret, agentId, toUser, content }
+ * @param {object} params - { corpId, corpSecret, agentId, toUser, msgtype?, content }
  * @returns {Promise<{success: boolean, error?: string}>}
  */
 async function sendWecomMessage(params) {
-  const { corpId, corpSecret, agentId, toUser, content } = params;
+  const { corpId, corpSecret, agentId, toUser, msgtype = 'text', content } = params;
   if (!corpId || !corpSecret || !agentId) {
     return { success: false, error: '企业微信配置不完整' };
+  }
+
+  let messageContent;
+  switch (msgtype) {
+    case 'text':
+      messageContent = { content };
+      break;
+    case 'markdown':
+      messageContent = { content: truncateUtf8(content, WECOM_CONTENT_BYTE_LIMIT, '…') };
+      break;
+    case 'textcard':
+      messageContent = content;
+      break;
+    default:
+      return { success: false, error: '不支持的企业微信消息格式' };
   }
 
   const accessToken = await getAccessToken(corpId, corpSecret);
@@ -118,11 +136,9 @@ async function sendWecomMessage(params) {
 
   const message = {
     touser: toUser || '@all',
-    msgtype: 'text',
+    msgtype,
     agentid: parseInt(agentId, 10),
-    text: {
-      content: content
-    }
+    [msgtype]: messageContent
   };
 
   const path = `/cgi-bin/message/send?access_token=${encodeURIComponent(accessToken)}`;
@@ -143,38 +159,17 @@ async function sendWecomMessage(params) {
   return { success: true };
 }
 
-/**
- * 构建邮件通知的纯文本内容（用符号模拟格式，兼容微信插件）
- * @param {object} email - inbox_emails 行
- * @param {number} [userId] - 用户ID，用于生成查看链接
- * @returns {string} 文本内容
- */
-function buildEmailNotificationContent(email, userId) {
-  const subject = email.subject || '(无主题)';
-  const fromStr = email.from_name
+function getEmailNotificationSender(email) {
+  return email.from_name
     ? email.from_name + ' <' + (email.from_email || '') + '>'
     : (email.from_email || '未知');
-  const dateStr = email.received_at ? formatDateTime(new Date(email.received_at)) : '';
+}
 
-  // 优先用纯文本，没有则从 HTML 转纯文本
-  let body = email.body_text;
-  if (!body && email.body_html) {
-    body = htmlToText(email.body_html);
-  }
-  // 1. 对 body_text 中可能残留的 HTML 实体进行解码
-  body = decodeHtmlEntities(body || '');
-  // 2. 截断原始邮件引用部分（---原始邮件--- 之后的全部内容）
-  body = truncateQuotedContent(body);
-  // 3. 去除模板噪音（占位符、保密声明、版权声明等）
-  body = removeTemplateNoise(body);
-  // 4. 压缩连续空行（3 个以上换行压缩为 2 个）
-  body = body.replace(/\n{3,}/g, '\n\n').trim();
-  if (body.length === 0) {
-    body = '(无正文)';
-  }
-  if (body.length > MAX_BODY_LENGTH) {
-    body = body.substring(0, MAX_BODY_LENGTH) + '\n\n...(正文过长已截断，请到网页查看完整内容)';
-  }
+/** 构建兼容微信插件的纯文本通知。 */
+function buildEmailNotificationContent(email, userId, viewUrl = userId && email.id ? generateEmailViewUrl(email.id, userId) : null) {
+  const subject = email.subject || '(无主题)';
+  const fromStr = getEmailNotificationSender(email);
+  const dateStr = email.received_at ? formatDateTime(new Date(email.received_at)) : '';
 
   let content = '【收到新邮件】\n\n';
   content += '主题：' + subject + '\n';
@@ -182,16 +177,77 @@ function buildEmailNotificationContent(email, userId) {
   if (dateStr) {
     content += '时间：' + dateStr + '\n';
   }
-  content += '\n--- 正文 ---\n' + body;
 
   // 追加查看原邮件链接
-  if (userId && email.id) {
-    const viewUrl = generateEmailViewUrl(email.id, userId);
-    if (viewUrl) {
-      content += '\n\n查看原邮件：' + viewUrl;
-    }
+  if (viewUrl) {
+    content += '\n\n查看原邮件：' + viewUrl;
   }
   return content;
+}
+
+function truncateUtf8(text, maxBytes, suffix = '') {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+
+  let remaining = maxBytes - Buffer.byteLength(suffix, 'utf8');
+  let end = 0;
+  for (const character of text) {
+    remaining -= Buffer.byteLength(character, 'utf8');
+    if (remaining < 0) break;
+    end += character.length;
+  }
+  return text.slice(0, end) + suffix;
+}
+
+function escapeCardText(text, maxBytes) {
+  const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  const escaped = text.replace(/\s+/g, ' ').trim().replace(/[&<>"']/g, (character) => entities[character]);
+  if (Buffer.byteLength(escaped, 'utf8') <= maxBytes) return escaped;
+
+  // 截断后去掉不完整的 HTML 实体，避免卡片显示残缺的转义文本。
+  return truncateUtf8(escaped, maxBytes - Buffer.byteLength('…')).replace(/&[^;]*$/, '') + '…';
+}
+
+function isTextCardUrl(url) {
+  if (!url || Buffer.byteLength(url) > TEXT_CARD_URL_BYTES) return false;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function buildEmailNotificationMessage(email, userId, mode) {
+  if (mode !== WECOM_MESSAGE_MODES.ENTERPRISE) {
+    return { content: buildEmailNotificationContent(email, userId) };
+  }
+
+  const viewUrl = userId && email.id ? generateEmailViewUrl(email.id, userId) : null;
+  if (!isTextCardUrl(viewUrl)) {
+    const text = buildEmailNotificationContent(email, userId, null);
+    return { content: truncateUtf8(text, WECOM_CONTENT_BYTE_LIMIT, '…') };
+  }
+
+  const subject = (email.subject || '(无主题)').replace(/\s+/g, ' ').trim() || '(无主题)';
+  const senderName = (email.from_name || '').trim();
+  const senderAddress = (email.from_email || '').trim();
+  const sender = senderName && senderAddress
+    ? senderName + '（' + senderAddress + '）'
+    : senderName || senderAddress || '未知';
+  let details = '发件人：' + escapeCardText(sender, 160);
+  if (email.received_at) {
+    details += '<br>时间：' + formatDateTime(new Date(email.received_at));
+  }
+
+  return {
+    msgtype: 'textcard',
+    content: {
+      title: truncateUtf8('新邮件｜' + subject, TEXT_CARD_TITLE_BYTES, '…'),
+      description: details,
+      url: viewUrl,
+      btntxt: '查看邮件'
+    }
+  };
 }
 
 /**
@@ -236,7 +292,7 @@ function generateEmailViewSign(emailId, userId) {
 async function pushInboxEmail(userId, inboxEmailId) {
   // 获取邮件详情
   const [emails] = await pool.query(
-    'SELECT id, subject, from_email, from_name, received_at, body_text, body_html, wecom_push_status FROM inbox_emails WHERE id = ? AND user_id = ?',
+    'SELECT id, subject, from_email, from_name, received_at, wecom_push_status FROM inbox_emails WHERE id = ? AND user_id = ?',
     [inboxEmailId, userId]
   );
   if (emails.length === 0) {
@@ -263,14 +319,12 @@ async function pushInboxEmail(userId, inboxEmailId) {
     return { success: false, error: '解密 corp_secret 失败' };
   }
 
-  const content = buildEmailNotificationContent(email, userId);
-
   const result = await sendWecomMessage({
     corpId: settings.wecom_corp_id,
     corpSecret: corpSecret,
     agentId: settings.wecom_agent_id,
     toUser: settings.wecom_to_user,
-    content: content
+    ...buildEmailNotificationMessage(email, userId, settings.wecom_message_mode)
   });
 
   if (result.success) {
@@ -426,14 +480,32 @@ async function sendTestPush(userId) {
     return { success: false, error: '解密 corp_secret 失败' };
   }
 
-  const content = '【测试推送】\n\n这是一条来自个人邮局的测试消息，配置生效。\n\n时间：' + formatDateTime(new Date());
+  const time = formatDateTime(new Date());
+  let message = { content: '【测试推送】\n\n这是一条来自个人邮局的测试消息，配置生效。\n\n时间：' + time };
+  if (settings.wecom_message_mode === WECOM_MESSAGE_MODES.ENTERPRISE) {
+    const siteUrl = process.env.TRACKING_BASE_URL;
+    message = isTextCardUrl(siteUrl)
+      ? {
+        msgtype: 'textcard',
+        content: {
+          title: '个人邮局｜测试推送',
+          description: '这是一条企业微信模式的测试消息。<br>时间：' + time,
+          url: siteUrl,
+          btntxt: '打开邮局'
+        }
+      }
+      : {
+        msgtype: 'markdown',
+        content: '### 个人邮局｜测试推送\n\n时间：' + time + '\n\n配置站点地址后，新邮件将以文本卡片推送。'
+      };
+  }
 
   return await sendWecomMessage({
     corpId: settings.wecom_corp_id,
     corpSecret: corpSecret,
     agentId: settings.wecom_agent_id,
     toUser: settings.wecom_to_user,
-    content: content
+    ...message
   });
 }
 
@@ -518,172 +590,6 @@ function httpsPostJson(host, path, body) {
 }
 
 /**
- * 截断原始邮件引用部分
- * 检测常见的引用起始标记，标记之后的内容全部截断
- */
-function truncateQuotedContent(text) {
-  if (!text) return '';
-  // 常见的引用起始标记（不区分大小写）
-  const quoteMarkers = [
-    /---\s*原始邮件\s*---/i,
-    /---\s*转发邮件\s*---/i,
-    /-----\s*Original Message\s*-----/i,
-    /-----\s*Forwarded Message\s*-----/i,
-    /-----\s*原始邮件\s*-----/i,
-    /-----\s*转发邮件\s*-----/i,
-    /^在\s[^\n]+\s写道\s*[:：]/m,
-    /^On\s[^\n]+\swrote\s*:/m
-  ];
-  let earliestIdx = -1;
-  for (const marker of quoteMarkers) {
-    const match = text.match(marker);
-    if (match && match.index !== undefined) {
-      if (earliestIdx === -1 || match.index < earliestIdx) {
-        earliestIdx = match.index;
-      }
-    }
-  }
-  if (earliestIdx > 0) {
-    return text.substring(0, earliestIdx);
-  }
-  return text;
-}
-
-/**
- * 去除邮件模板噪音
- * 1. 删除 {{...}} 模板占位符
- * 2. 删除包含特定关键词的整行（保密声明、版权声明、自动发送提示等）
- */
-function removeTemplateNoise(text) {
-  if (!text) return '';
-  let result = text;
-  // 1. 删除 {{...}} 模板占位符
-  result = result.replace(/\{\{[^}]*\}\}/g, '');
-
-  // 2. 按行过滤包含噪音关键词的行
-  const noiseKeywords = [
-    '此邮件由系统自动发送',
-    '请勿直接回复',
-    '如有疑问，请发送邮件至',
-    '邮件内容及附件信息具有保密性',
-    '非指定收件人严禁传阅与复制',
-    '如误收，请及时联系发件人',
-    '感谢配合',
-    'This email and its attachments are confidential',
-    'Unauthorized review, use, disclosure',
-    'If you are not the intended recipient',
-    'please contact the sender immediately',
-    'All rights reserved',
-    '版权所有',
-    '严禁传阅与复制'
-  ];
-  const lines = result.split('\n');
-  const filteredLines = lines.filter(function (line) {
-    const trimmed = line.trim();
-    if (!trimmed) return true; // 保留空行，后面统一压缩
-    // 检查是否包含噪音关键词
-    for (const kw of noiseKeywords) {
-      if (trimmed.indexOf(kw) !== -1) return false;
-    }
-    // 检查版权声明模式：© xxx All rights reserved
-    if (/©.+\sAll rights reserved/i.test(trimmed)) return false;
-    return true;
-  });
-  result = filteredLines.join('\n');
-  return result;
-}
-
-/**
- * HTML 实体解码（支持命名实体和数字实体）
- */
-function decodeHtmlEntities(str) {
-  if (!str) return '';
-  const namedEntities = {
-    '&nbsp;': ' ',
-    '&amp;': '&',
-    '&lt;': '<',
-    '&gt;': '>',
-    '&quot;': '"',
-    '&#39;': "'",
-    '&apos;': "'",
-    '&copy;': '©',
-    '&reg;': '®',
-    '&trade;': '™',
-    '&hellip;': '…',
-    '&mdash;': '—',
-    '&ndash;': '–',
-    '&lsquo;': '\u2018',
-    '&rsquo;': '\u2019',
-    '&ldquo;': '\u201C',
-    '&rdquo;': '\u201D',
-    '&laquo;': '«',
-    '&raquo;': '»',
-    '&deg;': '°',
-    '&plusmn;': '±',
-    '&times;': '×',
-    '&divide;': '÷',
-    '&cent;': '¢',
-    '&pound;': '£',
-    '&yen;': '¥',
-    '&euro;': '€',
-    '&sect;': '§',
-    '&para;': '¶',
-    '&middot;': '·',
-    '&bull;': '•',
-    '&dagger;': '†',
-    '&Dagger;': '‡',
-    '&permil;': '‰',
-    '&prime;': '′',
-    '&Prime;': '″',
-    '&asymp;': '≈',
-    '&ne;': '≠',
-    '&le;': '≤',
-    '&ge;': '≥',
-    '&infin;': '∞'
-  };
-  let result = String(str);
-  // 先解码命名实体（注意 &amp; 要先解码，否则会影响其他实体）
-  for (const name in namedEntities) {
-    if (Object.prototype.hasOwnProperty.call(namedEntities, name)) {
-      // 跳过 &amp;，最后处理，避免影响其他实体
-      if (name === '&amp;') continue;
-      result = result.split(name).join(namedEntities[name]);
-    }
-  }
-  // 解码十进制数字实体 &#169;
-  result = result.replace(/&#(\d+);/g, function (m, code) {
-    const num = parseInt(code, 10);
-    if (isNaN(num) || num < 0 || num > 0x10FFFF) return m;
-    return String.fromCodePoint(num);
-  });
-  // 解码十六进制数字实体 &#x00A9;
-  result = result.replace(/&#x([0-9a-fA-F]+);/g, function (m, code) {
-    const num = parseInt(code, 16);
-    if (isNaN(num) || num < 0 || num > 0x10FFFF) return m;
-    return String.fromCodePoint(num);
-  });
-  // 最后解码 &amp; → &
-  result = result.split('&amp;').join('&');
-  return result;
-}
-
-/**
- * HTML 转纯文本
- */
-function htmlToText(html) {
-  if (!html) return '';
-  return String(html)
-    .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<\/div>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/**
  * 格式化日期时间
  */
 function formatDateTime(date) {
@@ -693,6 +599,8 @@ function formatDateTime(date) {
 }
 
 module.exports = {
+  WECOM_MESSAGE_MODES,
+  WECOM_CONTENT_BYTE_LIMIT,
   getWecomPushSettings,
   getDecryptedCorpSecret,
   sendWecomMessage,
@@ -703,6 +611,7 @@ module.exports = {
   startPushRetryScheduler,
   stopPushRetryScheduler,
   sendTestPush,
+  truncateUtf8,
   buildEmailNotificationContent,
   generateEmailViewUrl,
   RETRY_INTERVALS_MINUTES,

@@ -18,6 +18,7 @@ import { Badge } from '../components/Badge';
 import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input } from '../components/FormField';
+import { Select } from '../components/Select';
 import { useToast } from '../components/Toast';
 import {
   fetchSmtpConfigs,
@@ -39,6 +40,11 @@ import {
   AI_PRESETS,
 } from '../lib/aiApi';
 import styles from './Settings.module.css';
+
+const WECOM_MODE_OPTIONS = [
+  { value: 'personal', label: '个人微信', description: '适合需要在个人微信中接收消息推送和使用 AI 助手的用户。' },
+  { value: 'enterprise', label: '企业微信', description: '适合只在企业微信中接收消息推送和使用 AI 助手的用户。' },
+];
 
 export default function SettingsPage() {
   const toast = useToast();
@@ -110,7 +116,7 @@ export default function SettingsPage() {
     setWecomLoading(true);
     try {
       const data = await fetchWecomPushSettings();
-      setWecomSettings(data.settings || {});
+      setWecomSettings({ ...data.settings, wecom_ai_model: data.wecom_ai_model ?? '' });
     } catch (err) {
       // 静默失败
     } finally {
@@ -524,6 +530,18 @@ export default function SettingsPage() {
             </div>
 
             <div className={styles.wecomGrid}>
+              <FormField label="消息模式" hint="保存后生效。企业微信模式使用邮件卡片和 Markdown。">
+                <Select
+                  ariaLabel="消息模式"
+                  options={WECOM_MODE_OPTIONS}
+                  value={wecomSettings?.wecom_message_mode ?? 'personal'}
+                  searchable={false}
+                  onChange={(mode) =>
+                    setWecomSettings({ ...wecomSettings, wecom_message_mode: mode })
+                  }
+                />
+              </FormField>
+
               <FormField label="企业 ID">
                 <Input
                   value={wecomSettings?.wecom_corp_id || ''}

@@ -87,7 +87,7 @@ export async function fetchWecomPushSettings() {
 
 /**
  * 保存企业微信推送配置
- * @param {Object} data { wecom_push_enabled, wecom_corp_id?, wecom_agent_id?, wecom_corp_secret?, wecom_to_user?, wecom_ai_model? }
+ * @param {Object} data { wecom_push_enabled, wecom_corp_id?, wecom_agent_id?, wecom_corp_secret?, wecom_to_user?, wecom_ai_model?, wecom_message_mode? }
  */
 export async function saveWecomPushSettings(data) {
   return api('/api/smtp/wecom-push/settings', {
