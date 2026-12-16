@@ -16,7 +16,7 @@ export default function Drafts() {
       drafts.map(d => <div className="draft-line" key={d.id}>
         <button onClick={() => compose(d)}><FilePenLine/><span>{d.subject || '无主题'}
           <small>{d.to?.map(item => item.email).join('，') || '未填写收件人'}</small></span></button>
-        <button className="icon" title="删除草稿" onClick={() => setTarget(d.id)}><Trash2/></button>
+        <button className="icon" aria-label="删除草稿" onClick={() => setTarget(d.id)}><Trash2/></button>
       </div>)}
     <ConfirmDialog open={target !== null} onClose={() => setTarget(null)} title="删除草稿" message="删除后无法恢复这封草稿。" tone="danger" confirmText="删除"
       onConfirm={() => { removeDraft(target); setTarget(null) }}/>

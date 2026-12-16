@@ -206,7 +206,7 @@ export function PreviewModal({
                   className={styles.iconBtn}
                   onClick={zoomOut}
                   disabled={scaleIdx === 0}
-                  title="缩小"
+                  data-disabled-reason="已缩至最小比例"
                   aria-label="缩小"
                 >
                   <Icon name="minus" size={14} />
@@ -217,7 +217,7 @@ export function PreviewModal({
                   className={styles.iconBtn}
                   onClick={zoomIn}
                   disabled={scaleIdx === SCALE_STEPS.length - 1}
-                  title="放大"
+                  data-disabled-reason="已放至最大比例"
                   aria-label="放大"
                 >
                   <Icon name="plus" size={14} />
@@ -228,7 +228,7 @@ export function PreviewModal({
               type="button"
               className={styles.toolBtn}
               onClick={handleCopy}
-              title="复制 HTML"
+              data-tooltip="复制 HTML"
             >
               <Icon name="copy" size={14} />
               <span>复制</span>
@@ -237,7 +237,7 @@ export function PreviewModal({
               type="button"
               className={styles.toolBtn}
               onClick={handlePrint}
-              title="打印"
+              data-tooltip="打印"
             >
               <Icon name="print" size={14} />
               <span>打印</span>

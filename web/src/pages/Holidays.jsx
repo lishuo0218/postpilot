@@ -576,13 +576,13 @@ function HolidayCard({ holiday, smtpConfigs, onToggle, onEdit, onExclusions, onP
           <div className={styles.cardFrom}>{formatHolidayDate(holiday)}</div>
         </div>
         <div className={styles.cardActions}>
-          <button type="button" className={styles.cardActionBtn} onClick={onExclusions} title="排除联系人">
+          <button type="button" className={styles.cardActionBtn} onClick={onExclusions} aria-label="排除联系人">
             <Icon name="user" size={14} />
           </button>
-          <button type="button" className={styles.cardActionBtn} onClick={onPreview} title="预览模板">
+          <button type="button" className={styles.cardActionBtn} onClick={onPreview} aria-label="预览模板">
             <Icon name="eye" size={14} />
           </button>
-          <button type="button" className={styles.cardActionBtn} onClick={onEdit} title="编辑配置">
+          <button type="button" className={styles.cardActionBtn} onClick={onEdit} aria-label="编辑配置">
             <Icon name="edit" size={14} />
           </button>
         </div>

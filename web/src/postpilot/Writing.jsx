@@ -13,9 +13,9 @@ export function Assistant({ panel, close, expand, chat, setChat, mail, ask, comp
     ['生成今日简报', '查看未读邮件', '起草会议邀请', '帮我写项目周报']
   return <section className={'assistant' + (panel ? ' panel' : '')}>
     <header><h2><Sparkles/>AI 助手</h2><small>模拟对话</small>
-      <button className="icon push" title="新对话" onClick={() => setChat([])}><Plus/></button>
-      {panel && <><button className="icon" title="独立对话" onClick={expand}><Expand/></button>
-        <button className="icon" title="关闭助手" onClick={close}><X/></button></>}
+      <button className="icon push" aria-label="新对话" onClick={() => setChat([])}><Plus/></button>
+      {panel && <><button className="icon" aria-label="独立对话" onClick={expand}><Expand/></button>
+        <button className="icon" aria-label="关闭助手" onClick={close}><X/></button></>}
     </header>
     <div className="dialog-scroll">
       {!chat.length ? <div className="welcome">
@@ -35,7 +35,7 @@ export function Assistant({ panel, close, expand, chat, setChat, mail, ask, comp
     <form className="prompt" onSubmit={e => { e.preventDefault(); if (value.trim()) { ask(value.trim(), mail); setValue('') } }}>
       {mail && <small>当前邮件 · {mail.subject}</small>}
       <div><input placeholder="问问 PostPilot…" value={value} onChange={e => setValue(e.target.value)}/>
-        <button className="icon primary" title="发送问题" disabled={!value.trim()}><ArrowUp/></button></div>
+        <button className="icon primary" aria-label="发送问题" data-disabled-reason="先输入问题再发送" data-shortcut="Enter" disabled={!value.trim()}><ArrowUp/></button></div>
     </form>
   </section>
 }
@@ -63,18 +63,18 @@ export function Composer({ draft, setDraft, save, discard, send }) {
   }
   return <dialog ref={dialog} className={'composer ' + mode} onCancel={e => { e.preventDefault(); if (confirm) setConfirm(false); else save() }}>
     <header inert={confirm}><h2>新邮件</h2><small>模拟发送</small>
-      <button className="icon push" title="最小化" onClick={() => setMode('min')}><Minus/></button>
-      <button className="icon resize" title={mode === 'full' ? '还原' : '全屏编辑'} onClick={() => setMode(mode === 'full' ? 'window' : 'full')}>{mode === 'full' ? <Minimize2/> : <Maximize2/>}</button>
-      <button className="icon" title="关闭并存为草稿" onClick={save}><X/></button>
+      <button className="icon push" aria-label="最小化" onClick={() => setMode('min')}><Minus/></button>
+      <button className="icon resize" aria-label={mode === 'full' ? '还原' : '全屏编辑'} onClick={() => setMode(mode === 'full' ? 'window' : 'full')}>{mode === 'full' ? <Minimize2/> : <Maximize2/>}</button>
+      <button className="icon" aria-label="关闭并存为草稿" onClick={save}><X/></button>
     </header>
     <form inert={confirm} onSubmit={e => { e.preventDefault(); setConfirm(true) }}>
       <div className="field">发件人 <span>Shuo &lt;{account}&gt;</span></div>
       <label className="field">收件人<input type="email" required multiple autoFocus placeholder="添加邮箱地址" value={draft.to} onChange={e => change({ to: e.target.value })}/></label>
       <label className="field">主题<input placeholder="填写邮件主题" value={draft.subject} onChange={e => change({ subject: e.target.value })}/></label>
       <textarea required placeholder="写下邮件正文…" value={draft.body} onChange={e => change({ body: e.target.value })}/>
-      {draft.file && <div className="file"><Paperclip/>{draft.file}<button type="button" className="icon" title="移除附件" onClick={() => change({ file: '' })}><X/></button></div>}
+      {draft.file && <div className="file"><Paperclip/>{draft.file}<button type="button" className="icon" aria-label="移除附件" onClick={() => change({ file: '' })}><X/></button></div>}
       {tools && <div className="writer-tools">
-        {tools === 'ai' && <button type="button" disabled={!draft.body.trim()} onClick={polish}>润色正文（示例）</button>}
+        {tools === 'ai' && <button type="button" data-tooltip={!draft.body.trim() ? '先填写正文再润色' : undefined} disabled={!draft.body.trim()} onClick={polish}>润色正文（示例）</button>}
         {templates.map(t => <button key={t.subject} type="button" onClick={() => {
           change({ subject: draft.subject || t.subject, body: (draft.body ? draft.body + '\n\n' : '') + t.body })
           setTools('')
@@ -82,11 +82,11 @@ export function Composer({ draft, setDraft, save, discard, send }) {
       </div>}
       <footer>
         <button className="action primary"><Send/>发送</button>
-        <label className="icon" title="添加附件"><Paperclip/><input className="attachment" type="file" onChange={e => change({ file: e.target.files[0]?.name || '' })}/></label>
-        <button type="button" className="icon" title="插入模板" onClick={() => setTools(tools === 'templates' ? '' : 'templates')}><FileText/></button>
+        <label className="icon" aria-label="添加附件"><Paperclip/><input className="attachment" type="file" onChange={e => change({ file: e.target.files[0]?.name || '' })}/></label>
+        <button type="button" className="icon" aria-label="插入模板" onClick={() => setTools(tools === 'templates' ? '' : 'templates')}><FileText/></button>
         <button type="button" className="action tinted" onClick={() => setTools(tools === 'ai' ? '' : 'ai')}><WandSparkles/>AI 写作</button>
         {original && <button type="button" className="link" onClick={() => { change({ body: original }); setOriginal('') }}>撤销润色</button>}
-        <button type="button" className="icon push" title="丢弃草稿" onClick={discard}><Trash2/></button>
+        <button type="button" className="icon push" aria-label="丢弃草稿" onClick={discard}><Trash2/></button>
       </footer>
     </form>
     {confirm && <div className="confirmation">

@@ -204,7 +204,7 @@ function UserRow({ u, acting, onApprove, onBlock, onRemove }) {
               </Button>
             )}
             {u.status === 'blocked' && (
-              <button type="button" className={styles.removeBtn} onClick={onRemove} title="移出白名单">
+              <button type="button" className={styles.removeBtn} onClick={onRemove} aria-label="移出白名单">
                 <Icon name="trash" size={14} />
               </button>
             )}

@@ -316,7 +316,7 @@ export function HtmlPreview({
       >
         <iframe
           ref={iframeRef}
-          title={title}
+          aria-label={title}
           srcDoc={srcDoc}
           className={styles.iframe}
           style={{ height: frameHeight, minHeight: typeof minHeight === 'number' ? minHeight : undefined }}

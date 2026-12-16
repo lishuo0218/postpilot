@@ -5,7 +5,7 @@ export function StarButton({ id }) {
   const { stars, toggleStar } = useWorkspace()
   const active = stars.includes(id)
   return <button className={'icon star' + (active ? ' marked' : '')} aria-pressed={active}
-    title={active ? '取消星标' : '添加星标（仅本机）'} onClick={() => toggleStar(id)}><Star size={16}/></button>
+    aria-label={active ? '取消星标' : '添加星标'} data-tip-detail="星标只保存在当前浏览器中。" onClick={() => toggleStar(id)}><Star size={16}/></button>
 }
 
 export function MailRow({ mail, open, selected, checked, onCheck }) {

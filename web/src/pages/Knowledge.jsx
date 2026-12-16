@@ -579,14 +579,14 @@ function NoteCard({ note, onEdit, onDelete }) {
       <div className={styles.cardHeader}>
         <div className={styles.cardTitle}>{note.title}</div>
         <div className={styles.cardActions}>
-          <button className={styles.cardActionBtn} title="引用到新邮件" onClick={() => compose({
+          <button className={styles.cardActionBtn} aria-label="引用到新邮件" onClick={() => compose({
             subject: note.title, body: escapeHtml(note.content).replaceAll('\n','<br>'), plain: true, plainText: note.content
           })}><Icon name="compose" size={15}/></button>
           <button
             type="button"
             className={styles.cardActionBtn}
             onClick={onEdit}
-            title="编辑"
+            aria-label="编辑"
           >
             <Icon name="edit" size={14} />
           </button>
@@ -594,7 +594,7 @@ function NoteCard({ note, onEdit, onDelete }) {
             type="button"
             className={styles.cardActionBtn}
             onClick={onDelete}
-            title="删除"
+            aria-label="删除"
           >
             <Icon name="trash" size={14} />
           </button>

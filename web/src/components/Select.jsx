@@ -289,7 +289,7 @@ export function Select({
                     setQuery('');
                     searchRef.current?.focus();
                   }}
-                  title="清除"
+                  aria-label="清除"
                 >
                   <Icon name="close" size={12} />
                 </button>

@@ -168,6 +168,7 @@ export default function ApiTokensPage() {
               icon="plus"
               onClick={openNew}
               disabled={atLimit}
+              data-disabled-reason={`最多可保留 ${MAX_TOKENS} 个令牌，请先删除不用的令牌。`}
             >
               新建令牌
             </Button>
@@ -336,7 +337,7 @@ function TokenCard({ token, onToggle, onDelete, toggling }) {
           type="button"
           className={styles.deleteBtn}
           onClick={() => onDelete(token)}
-          title="删除"
+          aria-label="删除"
         >
           <Icon name="trash" size={14} />
         </button>

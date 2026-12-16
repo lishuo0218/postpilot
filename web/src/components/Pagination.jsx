@@ -33,6 +33,7 @@ export function Pagination({ page, pageSize, total, onChange }) {
           disabled={page <= 1}
           onClick={() => onChange(page - 1)}
           aria-label="上一页"
+          data-disabled-reason="已经是第一页"
         >
           <Icon name="chevronLeft" size={15} />
         </button>
@@ -56,6 +57,7 @@ export function Pagination({ page, pageSize, total, onChange }) {
           disabled={page >= totalPages}
           onClick={() => onChange(page + 1)}
           aria-label="下一页"
+          data-disabled-reason="已经是最后一页"
         >
           <Icon name="chevronRight" size={15} />
         </button>

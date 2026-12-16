@@ -1,0 +1,45 @@
+.pp-tooltip {
+  position: fixed;
+  z-index: var(--z-tooltip, 800);
+  width: max-content;
+  max-width: min(310px, 100vw - 16px);
+  max-height: min(45dvh, 320px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid light-dark(#dce1e9, #494c55);
+  background: light-dark(#fff, #2b2d33);
+  color: var(--text);
+  box-shadow: 0 1px 3px #0e162713, 0 5px 18px light-dark(#2134571a, #0004);
+  font: 500 13px/1.48 var(--font-sans, system-ui);
+  text-align: left;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(.96);
+  transition: opacity 110ms ease, transform 110ms ease;
+}
+.pp-tooltip[data-open] { pointer-events: auto; opacity: 1; transform: scale(1) }
+@starting-style {
+  .pp-tooltip[data-open] { opacity: 0; transform: scale(.96) }
+}
+.pp-tooltip[data-open="top"] { transform-origin: center bottom }
+.pp-tooltip[data-open="bottom"] { transform-origin: center top }
+.pp-tooltip-label { display: flex; align-items: center; gap: 14px }
+.pp-tooltip-label span { min-width: 0 }
+.pp-tooltip-label kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  white-space: nowrap;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--soft);
+  font: 500 11px/1.4 system-ui;
+}
+.pp-tooltip:has(.pp-tooltip-detail) { padding: 9px 12px; max-width: min(260px, 100vw - 16px) }
+.pp-tooltip:has(.pp-tooltip-detail) .pp-tooltip-label { font-weight: 600 }
+.pp-tooltip-detail { font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 3px; line-height: 1.55 }
+@media (prefers-reduced-motion: reduce) {
+  .pp-tooltip { transition: none; transform: none }
+}

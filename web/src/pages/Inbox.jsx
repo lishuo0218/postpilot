@@ -325,9 +325,9 @@ export default function InboxPage({ starred = false }) {
           {!starred && <>
             <button className="filter" aria-pressed={filter === 'unread'}
               onClick={() => change('filter', filter === 'all' ? 'unread' : '', true)}>未读</button>
-            <button className="icon" title="同步邮件" disabled={syncing} onClick={handleSync}><RefreshCw/></button>
+            <button className="icon" aria-label="同步邮件" data-disabled-reason="正在同步，请稍候" disabled={syncing} onClick={handleSync}><RefreshCw/></button>
           </>}
-          <button className="icon layout-button" title={split ? '切换为单栏' : '切换为分栏'}
+          <button className="icon layout-button" aria-label={split ? '切换为单栏' : '切换为分栏'}
             onClick={() => { localStorage.setItem('pilot-layout', split ? 'list' : 'split'); layout(!split) }}>
             {split ? <List/> : <PanelRight/>}
           </button>
@@ -338,8 +338,8 @@ export default function InboxPage({ starred = false }) {
             <select aria-label="筛选账号" value={accountId} onChange={e => change('account', e.target.value, true)}>
               <option value="">全部账号</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
-            <button className="icon push" title="自动转发" onClick={openForward}><Forward/></button>
-            <button className="icon" title="同步设置" onClick={openSettings}><Settings/></button>
+            <button className="icon push" data-tip-detail="设置收到新邮件时的转发规则。" aria-label="自动转发" onClick={openForward}><Forward/></button>
+            <button className="icon" aria-label="同步设置" onClick={openSettings}><Settings/></button>
           </>}
         </div>
         {keyword && <button className="query-chip" onClick={() => change('q', null, true)}>搜索「{keyword}」 ×</button>}
@@ -380,16 +380,16 @@ export default function InboxPage({ starred = false }) {
       </section>
       {detailOpen ? <article className="reader" key={detailId}>
         <div className="reader-tools">
-          <button className="icon" title="返回列表" onClick={() => change('id', null)}><ArrowLeft/></button>
+          <button className="icon" aria-label="返回列表" onClick={() => change('id', null)}><ArrowLeft/></button>
           {detailEmail && <>
-            <button className="icon push" title="加入待办" onClick={() => {
+            <button className="icon push" data-tip-detail="将这封邮件关联到工作台的待办列表。" aria-label="加入待办" onClick={() => {
               setTasks(prev => [{ id: Date.now(), name: detailEmail.subject || '回复邮件', mail: detailId }, ...prev.filter(t => t.mail !== detailId)])
               toast.success('已加入工作台待办')
             }}><CirclePlus/></button>
-            <button className="icon" title={detailEmail.is_read ? '标为未读' : '标为已读'} onClick={toggleRead}>
+            <button className="icon" aria-label={detailEmail.is_read ? '标为未读' : '标为已读'} onClick={toggleRead}>
               {detailEmail.is_read ? <Mail/> : <MailOpen/>}</button>
             <StarButton id={detailId}/>
-            <button className="icon" title="转发" onClick={openForwardModal}><Forward/></button>
+            <button className="icon" aria-label="转发" onClick={openForwardModal}><Forward/></button>
           </>}
         </div>
         {detailLoading ? <Spinner/> : detailEmail ? <>
@@ -630,7 +630,7 @@ function EmailDetail({ email, summarize }) {
                       handleDownloadAttachment(i, name);
                     }
                   }}
-                  title={`下载 ${name}`}
+                  aria-label={`下载 ${name}`}
                 >
                   <Icon name="download" size={14} />
                   <span className={styles.attachmentName}>{name}</span>
@@ -646,7 +646,7 @@ function EmailDetail({ email, summarize }) {
         </div>
       )}
 
-      <button className="action tinted" onClick={summarize}><Sparkles/>AI 摘要</button>
+      <button className="action tinted" data-tooltip="AI 摘要" data-tip-detail="提取这封邮件的要点和待办事项。" onClick={summarize}><Sparkles/>AI 摘要</button>
       <div className={styles.detailBody}>
         {email.body_html ? (
           <HtmlPreview

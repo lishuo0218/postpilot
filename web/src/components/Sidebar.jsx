@@ -19,7 +19,7 @@ export function Sidebar({ profile, close, inert }) {
           {counts[url] > 0 && <span className="count push">{counts[url]}</span>}
         </NavLink>)}
     </section>)}</nav>
-    <button className="profile" onClick={profile} title="账号与外观">
+    <button className="profile" onClick={profile} data-tooltip="账号与外观">
       <span className="avatar blue">{name[0].toUpperCase()}</span>
       <span>{name}<small>{user?.email || '账号与外观'}</small></span><Settings2 className="push"/>
     </button>

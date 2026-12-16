@@ -55,7 +55,7 @@ export function ConfirmDialog({
         {message && <div className={styles.message}>{message}</div>}
       </div>
       <div className={styles.footer}>
-        <Button variant="ghost" onClick={onClose} disabled={loading}>
+        <Button variant="ghost" onClick={onClose} disabled={loading} data-disabled-reason="正在处理，请稍候">
           {cancelText}
         </Button>
         <Button

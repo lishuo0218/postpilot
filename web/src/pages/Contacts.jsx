@@ -277,7 +277,7 @@ export default function ContactsPage() {
               type="button"
               className={styles.iconBtn}
               onClick={openNewGroup}
-              title="新建分组"
+              aria-label="新建分组"
             >
               <Icon name="plus" size={15} />
             </button>
@@ -316,7 +316,7 @@ export default function ContactsPage() {
                       e.stopPropagation();
                       openEditGroup(g);
                     }}
-                    title="编辑分组"
+                    aria-label="编辑分组"
                   >
                     <Icon name="edit" size={12} />
                   </button>
@@ -546,13 +546,13 @@ function ContactCard({ contact, onEdit, onProfile }) {
           <div className={styles.cardEmail}>{contact.email}</div>
         </div>
         <div className={styles.cardActions}>
-          <button className={styles.cardActionBtn} title="写邮件" onClick={() => compose({ to: [{ name: contact.name, email: contact.email }] })}>
+          <button className={styles.cardActionBtn} aria-label="写邮件" onClick={() => compose({ to: [{ name: contact.name, email: contact.email }] })}>
             <Icon name="compose" size={16}/>
           </button>
-          <button className={styles.cardActionBtn} onClick={onProfile} title="查看画像">
+          <button className={styles.cardActionBtn} onClick={onProfile} aria-label="查看画像">
             <Icon name="user" size={14} />
           </button>
-          <button className={styles.cardActionBtn} onClick={onEdit} title="编辑">
+          <button className={styles.cardActionBtn} onClick={onEdit} aria-label="编辑">
             <Icon name="edit" size={14} />
           </button>
         </div>
@@ -643,7 +643,7 @@ function ContactProfile({ profile }) {
           {Array.isArray(stats.monthlyTrend) && stats.monthlyTrend.length > 0 && (
             <div className={styles.trendBars}>
               {stats.monthlyTrend.map((m) => (
-                <div key={m.month} className={styles.trendBar} title={`${m.month}: ${m.count}封`}>
+                <div key={m.month} className={styles.trendBar} data-tooltip={`${m.month}: ${m.count}封`}>
                   <div
                     className={styles.trendFill}
                     style={{ height: `${Math.min(100, m.count * 10)}%` }}

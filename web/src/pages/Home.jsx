@@ -17,7 +17,7 @@ function Tasks() {
   }, [hash])
   return <section className="card tasks" id="tasks">
     <header><h2>我的待办</h2><small>{tasks.filter(t => t.done).length} / {tasks.length}</small>
-      <button className="icon push" title={adding ? '取消添加' : '添加待办'} onClick={() => add(!adding)}>{adding ? <X/> : <Plus/>}</button>
+      <button className="icon push" aria-label={adding ? '取消添加' : '添加待办'} onClick={() => add(!adding)}>{adding ? <X/> : <Plus/>}</button>
     </header>
     {adding && <form className="add-task" onSubmit={e => {
       e.preventDefault()
@@ -26,14 +26,14 @@ function Tasks() {
       setTasks([{ id: Date.now(), name }, ...tasks])
       add(false)
     }}><input name="task" placeholder="新的待办事项" required maxLength={100} autoFocus/>
-      <button className="icon" title="保存待办"><Check/></button></form>}
+      <button className="icon" aria-label="保存待办"><Check/></button></form>}
     {!tasks.length && !adding && <button className="task-empty" onClick={() => add(true)}><Plus/>添加第一项待办</button>}
     {tasks.map(task => <div key={task.id} className={'task' + (task.done ? ' done' : '')}>
-      <button className="tick" role="checkbox" aria-checked={!!task.done} aria-label={task.name} onClick={() =>
+      <button className="tick" role="checkbox" aria-checked={!!task.done} aria-label={task.name} data-tooltip={task.done ? '标为未完成' : '标为已完成'} onClick={() =>
         setTasks(tasks.map(t => t === task ? { ...t, done: !t.done } : t))}>{task.done && <Check size={12}/>}</button>
-      {task.mail ? <button className="task-name" title="查看关联邮件" onClick={() => navigate('/inbox?id=' + task.mail)}>{task.name}</button>
+      {task.mail ? <button className="task-name" data-tooltip="查看关联邮件" onClick={() => navigate('/inbox?id=' + task.mail)}>{task.name}</button>
         : <span className="task-name">{task.name}</span>}
-      <button className="icon" title="移除待办" onClick={() => setTasks(tasks.filter(t => t !== task))}><X size={15}/></button>
+      <button className="icon" aria-label="移除待办" onClick={() => setTasks(tasks.filter(t => t !== task))}><X size={15}/></button>
     </div>)}
     <small className="local-note">仅在此浏览器保存</small>
   </section>
@@ -67,7 +67,7 @@ export default function Home() {
       <h2><Sparkles/>AI 今日简报</h2>
       <p><button onClick={() => navigate('/inbox?filter=unread')}>{unread === null ? '查看未读邮件' : unread + ' 封未读邮件'}</button>，<button onClick={() => navigate('/#tasks')}>{pending.length} 项待办</button>。<br/>
         {pending.length ? '下一项 · ' + pending[0].name : '让 AI 梳理今天的来信，找出需要优先回复的邮件。'}</p>
-      <button className="action" onClick={() => ask('生成今日邮件简报，按优先级列出待回复事项和截止时间，仅总结，不执行任何邮件操作。')}>生成完整简报 <ArrowRight size={16}/></button>
+      <button className="action" data-tooltip="生成完整简报" data-tip-detail="按优先级整理待回复事项和截止时间。" onClick={() => ask('生成今日邮件简报，按优先级列出待回复事项和截止时间，仅总结，不执行任何邮件操作。')}>生成完整简报 <ArrowRight size={16}/></button>
     </section>
     <div className="dashboard">
       <section className="card recent">

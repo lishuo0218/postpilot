@@ -59,9 +59,10 @@ function GlobalSearch() {
   return <form className="search" onSubmit={e => { e.preventDefault(); find() }}
     onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) focus(false) }}>
     <Search/><input ref={input} value={value} maxLength={100} placeholder="搜索邮件、联系人…"
+      data-tooltip="搜索邮件和联系人" data-shortcut={navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}
       onFocus={() => focus(true)} onChange={e => { setValue(e.target.value); focus(true) }}
       onKeyDown={e => { if (e.key === 'Escape') input.current.blur() }}/>
-    {value ? <button type="button" className="icon" title="清空搜索" onClick={() => {
+    {value ? <button type="button" className="icon" aria-label="清空搜索" onClick={() => {
       setValue(''); if (pathname === '/inbox') navigate('/inbox')
     }}><X/></button> : <kbd>{navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>}
     {focused && query && <div className="search-results options">
@@ -167,16 +168,17 @@ export function AppShell() {
       <Sidebar inert={!!editor && !minimized} close={() => menu(false)} profile={() => { menu(false); show('profile') }}/>
       <div className="workspace" inert={(!!editor && !minimized) || mobile}>
         <div className="toolbar">
-          <button className="icon desktop-toggle" title="切换侧栏" onClick={() => {
+          <button className="icon desktop-toggle" aria-label="切换侧栏" onClick={() => {
             localStorage.setItem('sidebar_collapsed', String(!collapsed)); collapse(!collapsed)
           }}><PanelLeft/></button>
-          <button className="icon mobile-toggle" title="打开菜单" onClick={() => menu(true)}><Menu/></button>
+          <button className="icon mobile-toggle" aria-label="打开菜单" onClick={() => menu(true)}><Menu/></button>
           <GlobalSearch/><div className="push"/>
-          <button className="mobile-write icon" title="写邮件" onClick={() => compose()}><SquarePen/></button>
-          <button className="icon theme-button" title="切换外观" onClick={() => show('profile')}><ThemeIcon/></button>
-          <button className="icon bell" title="待办提醒" onClick={() => show('tasks')}><Bell/>{tasks.some(t => !t.done) && <span className="dot"/>}</button>
+          <button className="mobile-write icon" aria-label="写邮件" onClick={() => compose()}><SquarePen/></button>
+          <button className="icon theme-button" aria-label="切换外观" onClick={() => show('profile')}><ThemeIcon/></button>
+          <button className="icon bell" aria-label="待办提醒" onClick={() => show('tasks')}><Bell/>{tasks.some(t => !t.done) && <span className="dot"/>}</button>
           <span className="divider"/>
-          <button className="action tinted ai-toggle" title={standalone ? '工作台' : 'AI 助手'}
+          <button className="action tinted ai-toggle" aria-label={standalone ? '工作台' : 'AI 助手'}
+            data-tip-detail={standalone ? undefined : '查询邮件、生成摘要或起草回复。'}
             aria-pressed={panel} onClick={() => standalone ? navigate('/') : setPanel(!panel)}>
             {standalone ? <><LayoutGrid/><span>工作台</span></> : <><Sparkles/><span>AI 助手</span></>}
           </button>
@@ -188,9 +190,9 @@ export function AppShell() {
           {panel && <button className="shade ai-shade" aria-label="关闭对话" onClick={() => setPanel(false)}/>}
           <div className={standalone ? 'assistant expanded' : 'assistant panel'} hidden={!panel && !standalone}>
             <header><h2><Sparkles/>AI 助手</h2>
-              <button className="icon push" title="新对话" onClick={() => agent.current.clear()}><SquarePen/></button>
-              {!standalone && <><button className="icon" title="独立对话" onClick={() => navigate('/assistant')}><Expand/></button>
-                <button className="icon" title="关闭助手" onClick={() => setPanel(false)}><X/></button></>}
+              <button className="icon push" aria-label="新对话" onClick={() => agent.current.clear()}><SquarePen/></button>
+              {!standalone && <><button className="icon" aria-label="独立对话" onClick={() => navigate('/assistant')}><Expand/></button>
+                <button className="icon" aria-label="关闭助手" onClick={() => setPanel(false)}><X/></button></>}
             </header>
             <Assistant ref={agent} visible={panel || standalone}/>
           </div>

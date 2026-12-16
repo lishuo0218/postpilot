@@ -152,7 +152,7 @@ export function HtmlEditor({ value, onChange, placeholder, minHeight = 240, read
                 type="button"
                 className={styles.snippetBtn}
                 onClick={() => insertSnippet(s.code)}
-                title={`插入${s.label}`}
+                data-tooltip={`插入${s.label}`}
               >
                 <Icon name={s.icon} size={13} />
                 {s.label}

@@ -222,14 +222,14 @@ export default function TemplatesPage() {
                     <button
                       className={styles.cardActionBtn}
                       onClick={() => openPreview(t)}
-                      title="预览"
+                      aria-label="预览"
                     >
                       <Icon name="eye" size={14} />
                     </button>
                     <button
                       className={styles.cardActionBtn}
                       onClick={() => openEdit(t)}
-                      title="编辑"
+                      aria-label="编辑"
                     >
                       <Icon name="edit" size={14} />
                     </button>

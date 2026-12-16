@@ -44,6 +44,7 @@ export function Button({
       type="button"
       className={classes}
       disabled={isDisabled}
+      data-disabled-reason={loading ? '正在处理，请稍候' : undefined}
       {...rest}
     >
       {loading && <Spinner size={size === 'sm' ? 'sm' : 'md'} className={styles.spinner} />}

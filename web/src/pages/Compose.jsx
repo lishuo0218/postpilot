@@ -560,9 +560,9 @@ export default function ComposePage({ draft, full, onSave, onClose, onMinimize }
     <div className={styles.page + (expanded ? ' ' + styles.full : '')}>
       <header className={styles.titleBar}>
         <h2>新邮件</h2>
-        <button className="icon push" title="最小化" disabled={sending} onClick={() => store(false)}><Minus/></button>
-        <button className="icon resize" title={expanded ? '还原' : '全屏编辑'} onClick={() => expand(!expanded)}>{expanded ? <Minimize2/> : <Maximize2/>}</button>
-        <button className="icon" title="关闭并保存草稿" disabled={sending} onClick={() => store(true)}><X/></button>
+        <button className="icon push" aria-label="最小化" disabled={sending} data-disabled-reason="邮件正在发送，请稍候" onClick={() => store(false)}><Minus/></button>
+        <button className="icon resize" aria-label={expanded ? '还原' : '全屏编辑'} onClick={() => expand(!expanded)}>{expanded ? <Minimize2/> : <Maximize2/>}</button>
+        <button className="icon" aria-label="关闭并保存草稿" disabled={sending} data-disabled-reason="邮件正在发送，请稍候" onClick={() => store(true)}><X/></button>
       </header>
       <div className={styles.grid} inert={sending} ref={scrollRef}>
         <div className={styles.main}>
@@ -596,7 +596,6 @@ export default function ComposePage({ draft, full, onSave, onClose, onMinimize }
                 type="button"
                 className={styles.recipientPickerBtn}
                 onClick={() => openPicker('to')}
-                title="从通讯录选择收件人"
                 aria-label="从通讯录选择收件人"
               >
                 <Icon name="contacts" size={16} />
@@ -617,7 +616,6 @@ export default function ComposePage({ draft, full, onSave, onClose, onMinimize }
                   type="button"
                   className={styles.recipientPickerBtn}
                   onClick={() => openPicker('cc')}
-                  title="从通讯录选择抄送"
                   aria-label="从通讯录选择抄送"
                 >
                   <Icon name="contacts" size={16} />
@@ -639,7 +637,6 @@ export default function ComposePage({ draft, full, onSave, onClose, onMinimize }
                   type="button"
                   className={styles.recipientPickerBtn}
                   onClick={() => openPicker('bcc')}
-                  title="从通讯录选择密送"
                   aria-label="从通讯录选择密送"
                 >
                   <Icon name="contacts" size={16} />
@@ -754,12 +751,12 @@ export default function ComposePage({ draft, full, onSave, onClose, onMinimize }
       <footer className={styles.tools}>
         <Button variant="primary" icon={scheduleMode ? 'clock' : 'send'} loading={sending}
           onClick={() => { if (validate()) setConfirm('send') }}>{scheduleMode ? '定时发送' : '发送'}</Button>
-        <button className="icon" title="附件" aria-pressed={tool === 'files'} onClick={() => setTool(tool === 'files' ? '' : 'files')}><Paperclip/>{attachments.length || ''}</button>
-        <button className="icon" title="邮件模板" aria-pressed={tool === 'template' || !!selectedTemplate} onClick={() => setTool(tool === 'template' ? '' : 'template')}><Files/></button>
-        <button className="icon" title="定时发送" aria-pressed={scheduleMode} onClick={() => setScheduleMode(!scheduleMode)}><Clock/></button>
-        <button className="icon" title="整封预览" onClick={() => openPreview('full')}><Eye/></button>
-        <button className="action tinted" title="AI 写作" onClick={() => setAiOpen(v => !v)}><WandSparkles/><span>AI 写作</span></button>
-        <button className="icon push" title="丢弃草稿" disabled={sending} onClick={() => setConfirm('discard')}><Trash2/></button>
+        <button className="icon" aria-label="附件" aria-pressed={tool === 'files'} onClick={() => setTool(tool === 'files' ? '' : 'files')}><Paperclip/>{attachments.length || ''}</button>
+        <button className="icon" aria-label="邮件模板" aria-pressed={tool === 'template' || !!selectedTemplate} onClick={() => setTool(tool === 'template' ? '' : 'template')}><Files/></button>
+        <button className="icon" data-tip-detail="选择日期和时间，让邮件按计划发送。" aria-label="定时发送" aria-pressed={scheduleMode} onClick={() => setScheduleMode(!scheduleMode)}><Clock/></button>
+        <button className="icon" data-tip-detail="检查收件人、主题和正文的最终效果。" aria-label="整封预览" onClick={() => openPreview('full')}><Eye/></button>
+        <button className="action tinted" data-tip-detail="根据写作要求起草邮件或润色正文。" aria-label="AI 写作" onClick={() => setAiOpen(v => !v)}><WandSparkles/><span>AI 写作</span></button>
+        <button className="icon push" aria-label="丢弃草稿" disabled={sending} data-disabled-reason="邮件正在发送，请稍候" onClick={() => setConfirm('discard')}><Trash2/></button>
       </footer>
       <ConfirmDialog open={!!confirm} onClose={() => setConfirm('')}
         title={confirm === 'discard' ? '丢弃这封邮件？' : scheduleMode ? '确认定时发送？' : '确认发送邮件？'}

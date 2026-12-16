@@ -107,6 +107,7 @@ export function ContactPicker({
               className={styles.confirmBtn}
               onClick={handleConfirm}
               disabled={internalSelected.length === 0}
+              data-disabled-reason="请先选择至少一位联系人"
             >
               <Icon name="check" size={14} />
               确定
@@ -160,6 +161,7 @@ export function ContactPicker({
               <button
                 type="button"
                 className={styles.searchClear}
+                aria-label="清空搜索"
                 onClick={() => onSearchChange?.('')}
               >
                 <Icon name="close" size={12} />

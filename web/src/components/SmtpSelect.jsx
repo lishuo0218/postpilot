@@ -102,7 +102,7 @@ export function SmtpSelect({ configs = [], value, onChange, loading = false, onM
           type="button"
           className={styles.manageLink}
           onClick={onManage}
-          title="管理发件人配置"
+          aria-label="管理发件人配置"
         >
           <Icon name="settings" size={13} />
         </button>

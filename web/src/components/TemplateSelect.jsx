@@ -145,7 +145,7 @@ export function TemplateSelect({
             type="button"
             className={styles.previewBtn}
             onClick={() => setPreviewOpen((v) => !v)}
-            title={previewOpen ? '收起预览' : '展开预览'}
+            data-tooltip={previewOpen ? '收起预览' : '展开预览'}
           >
             <Icon name={previewOpen ? 'eyeOff' : 'eye'} size={14} />
             {previewOpen ? '收起' : '预览'}
@@ -199,7 +199,7 @@ export function TemplateSelect({
                   onClick={() => {
                     navigator.clipboard?.writeText(appliedHtml);
                   }}
-                  title="复制 HTML"
+                  data-tooltip="复制 HTML"
                 >
                   <Icon name="copy" size={13} />
                 </button>

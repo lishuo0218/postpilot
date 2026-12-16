@@ -179,7 +179,7 @@ function CodeBlock({ children }) {
           type="button"
           className={styles.codeBlockCopy}
           onClick={handleCopy}
-          title="复制代码"
+          aria-label="复制代码"
         >
           <Icon name={copied ? 'check' : 'copy'} size={12} />
           {copied ? '已复制' : '复制'}
@@ -290,6 +290,7 @@ function AskCard({ result, answered, disabled, onAnswer }) {
                     type="button"
                     className={`${styles.askOptionBtn} ${selected ? styles.askOptionBtnActive : ''}`}
                     disabled={locked}
+                    data-disabled-reason={answered ? '已提交回答' : '请等待助手完成回复'}
                     onClick={() =>
                       q.multiSelect ? toggleOption(qi, opt) : selectOption(qi, opt)
                     }
@@ -321,7 +322,7 @@ function AskCard({ result, answered, disabled, onAnswer }) {
           className={styles.askSubmitBtn}
           disabled={!allAnswered}
           onClick={submit}
-          title={allAnswered ? '发送全部回答' : '还有问题未作答'}
+          data-tooltip="发送全部回答" data-disabled-reason="请先回答所有问题"
         >
           发送回答（{answeredCount}/{questions.length}）
         </button>
@@ -674,7 +675,9 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
           type="button"
           className={`${styles.knowledgeToggle} ${useKnowledge ? styles.knowledgeToggleOn : ''}`}
           onClick={toggleKnowledge}
-          title={useKnowledge ? '知识库已开启：对话会注入你的个人记忆，对话结束后自动学习（点击关闭）' : '知识库已关闭：不注入个人记忆、不自动学习（点击开启）'}
+          aria-pressed={useKnowledge}
+          data-tooltip={useKnowledge ? '关闭知识库' : '开启知识库'}
+          data-tip-detail="开启后，助手会参考个人记忆，并在对话结束后学习新信息。"
         >
           <Icon name="bookmark" size={12} />
           知识库
@@ -859,7 +862,8 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
             className={styles.attachBtn}
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading || streaming}
-            title="上传文件（5MB 内）"
+            aria-label="上传文件" data-tip-detail="每个文件最多 5 MB"
+            data-disabled-reason={uploading ? '文件正在上传' : '请等待助手完成回复'}
           >
             {uploading ? <Spinner size="sm" /> : <Icon name="attach" size={16} />}
           </button>
@@ -884,7 +888,7 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
               type="button"
               className={styles.stopBtn}
               onClick={abort}
-              title="中断生成"
+              aria-label="中断生成"
             >
               <Icon name="stop" size={14} />
             </button>
@@ -894,7 +898,7 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
               className={styles.sendBtn}
               onClick={handleSend}
               disabled={!input.trim() && pendingFiles.length === 0}
-              title="发送"
+              aria-label="发送" data-shortcut="Enter" data-disabled-reason="请先输入消息或添加文件"
             >
               <Icon name="send" size={14} />
             </button>

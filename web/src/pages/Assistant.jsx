@@ -103,6 +103,7 @@ function AskUserCard({ askUser, disabled, onAnswer }) {
                   else submit(option);
                 }}
                 disabled={disabled}
+                data-disabled-reason="只能回答当前待处理的问题"
               >
                 <span className={styles.askOptionIndex}>{multi ? (active ? '✓' : '') : index + 1}</span>
                 {option}
@@ -127,14 +128,14 @@ function AskUserCard({ askUser, disabled, onAnswer }) {
           disabled={disabled}
         />
         {(options.length === 0 || multi || custom.trim()) && (
-          <Button size="sm" icon="send" onClick={() => submit()} disabled={disabled}>
+          <Button size="sm" icon="send" onClick={() => submit()} disabled={disabled} data-disabled-reason="只能回答当前待处理的问题">
             回答
           </Button>
         )}
       </div>
 
       {multi && selected.size > 0 && (
-        <Button size="sm" variant="outline" onClick={() => submit()} disabled={disabled}>
+        <Button size="sm" variant="outline" onClick={() => submit()} disabled={disabled} data-disabled-reason="只能回答当前待处理的问题">
           提交所选（{selected.size} 项）
         </Button>
       )}
@@ -436,6 +437,7 @@ export default function AssistantPage({ ref, visible }) {
                 icon="send"
                 onClick={() => handleSend()}
                 disabled={!input.trim()}
+                data-tooltip="发送" data-shortcut="Enter" data-disabled-reason="请先输入消息"
               >
                 发送
               </Button>

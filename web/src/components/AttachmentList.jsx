@@ -221,7 +221,7 @@ export function AttachmentList({
                   <Icon name={getFileIcon(file)} size={16} />
                 </span>
                 <div className={styles.fileInfo}>
-                  <span className={styles.fileName} title={file.name}>
+                  <span className={styles.fileName}>
                     {file.name}
                   </span>
                   <span className={styles.fileMeta}>
@@ -238,7 +238,7 @@ export function AttachmentList({
                         e.stopPropagation();
                         previewFile(file);
                       }}
-                      title="预览"
+                      aria-label="预览"
                     >
                       <Icon name="eye" size={14} />
                     </button>
@@ -250,7 +250,7 @@ export function AttachmentList({
                       e.stopPropagation();
                       removeFile(index);
                     }}
-                    title="移除"
+                    aria-label="移除"
                   >
                     <Icon name="trash" size={14} />
                   </button>

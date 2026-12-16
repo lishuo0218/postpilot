@@ -521,6 +521,7 @@ function LogDetail({ log, loading, refreshKey, onRefresh, onExpand }) {
             className={styles.expandBtn}
             onClick={onRefresh}
             disabled={loading}
+            data-disabled-reason="正在刷新收件人追踪记录"
           >
             <Icon name="refresh" size={13} />
             <span>刷新</span>
@@ -671,7 +672,7 @@ function RecipientRow({ recipient, refreshKey }) {
   const headerContent = (
     <div className={styles.recipientInfo}>
       <Icon name="mail" size={13} />
-      <span className={styles.recipientEmail} title={recipient.to_email}>
+      <span className={styles.recipientEmail}>
         {recipient.to_email}
       </span>
       {statusBadge}
@@ -776,7 +777,7 @@ function RecipientRow({ recipient, refreshKey }) {
                             )}
                           </div>
                           <div className={styles.timelineMeta}>
-                            <span className={styles.timelineClient} title={ev.user_agent || ''}>
+                            <span className={styles.timelineClient} data-tooltip={ev.user_agent || ''}>
                               {clientLabel}
                             </span>
                             <span className={styles.timelineSep}>·</span>

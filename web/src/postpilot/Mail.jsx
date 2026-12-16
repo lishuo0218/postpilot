@@ -18,7 +18,7 @@ export function Avatar({ mail }) {
 
 function StarButton({ mail, update }) {
   return <button className={'icon star' + (mail.star ? ' marked' : '')}
-    aria-pressed={!!mail.star} title={mail.star ? '取消星标' : '添加星标'}
+    aria-pressed={!!mail.star} aria-label={mail.star ? '取消星标' : '添加星标'}
     onClick={() => update(mail.id, { star: !mail.star })}><Star size={16}/></button>
 }
 
@@ -44,7 +44,7 @@ function Tasks({ tasks, setTasks, openById }) {
   const done = tasks.filter(task => task.done).length
   return <section className="card tasks">
     <header><h2>今日待办</h2><small>{done} / {tasks.length}</small>
-      <button className="icon push" title={adding ? '取消添加' : '添加待办'} onClick={() => setAdding(!adding)}>{adding ? <X/> : <Plus/>}</button>
+      <button className="icon push" aria-label={adding ? '取消添加' : '添加待办'} onClick={() => setAdding(!adding)}>{adding ? <X/> : <Plus/>}</button>
     </header>
     {adding && <form className="add-task" onSubmit={e => {
       e.preventDefault()
@@ -53,14 +53,14 @@ function Tasks({ tasks, setTasks, openById }) {
       setTasks([{ id: Date.now(), name }, ...tasks])
       setAdding(false)
     }}><input name="task" placeholder="新的待办事项" required maxLength={60} autoFocus/>
-      <button className="icon" title="保存待办"><Check/></button></form>}
+      <button className="icon" aria-label="保存待办"><Check/></button></form>}
     {tasks.map(task => <div key={task.id} className={'task' + (task.done ? ' done' : '')}>
-      <button className="tick" role="checkbox" aria-checked={!!task.done} aria-label={task.name} onClick={() =>
+      <button className="tick" role="checkbox" aria-checked={!!task.done} aria-label={task.name} data-tooltip={task.done ? '标为未完成' : '标为已完成'} onClick={() =>
         setTasks(tasks.map(t => t === task ? { ...t, done: !t.done } : t))}>{task.done && <Check size={12} strokeWidth={3}/>}</button>
-      {task.mail ? <button className="task-name" title="查看关联邮件" onClick={() => openById(task.mail)}>{task.name}</button>
+      {task.mail ? <button className="task-name" data-tooltip="查看关联邮件" onClick={() => openById(task.mail)}>{task.name}</button>
         : <span className="task-name">{task.name}</span>}
       {task.time && <time>{task.time}</time>}
-      {!task.mail && <button className="icon" title="删除待办" onClick={() => setTasks(tasks.filter(t => t !== task))}><X size={15}/></button>}
+      {!task.mail && <button className="icon" aria-label="删除待办" onClick={() => setTasks(tasks.filter(t => t !== task))}><X size={15}/></button>}
     </div>)}
   </section>
 }
@@ -114,12 +114,12 @@ export function Home({ inbox, tasks, setTasks, go, open, update, ask, show, comp
 function Reader({ mail, close, update, compose, ask, notify }) {
   return <article className="reader">
     <div className="reader-tools">
-      <button className="icon" title="返回列表" onClick={close}><ArrowLeft/></button>
+      <button className="icon" aria-label="返回列表" onClick={close}><ArrowLeft/></button>
       <div className="push"/>
-      {!mail.sent && <button className="icon" title={mail.unread ? '标为已读' : '标为未读'}
+      {!mail.sent && <button className="icon" aria-label={mail.unread ? '标为已读' : '标为未读'}
         onClick={() => { update(mail.id, { unread: !mail.unread }); close() }}>{mail.unread ? <MailOpen/> : <Mail/>}</button>}
       <StarButton mail={mail} update={update}/>
-      <button className="icon" title="转发" onClick={() => compose({ subject: '转发：' + mail.subject, body: '\n\n---------- 转发邮件 ----------\n' + mail.body })}><Forward/></button>
+      <button className="icon" aria-label="转发" onClick={() => compose({ subject: '转发：' + mail.subject, body: '\n\n---------- 转发邮件 ----------\n' + mail.body })}><Forward/></button>
     </div>
     <h1>{mail.subject || '无主题'}</h1>
     <div className="sender"><Avatar mail={mail}/><div><b>{mail.sent ? 'Shuo' : mail.from}</b>
@@ -143,7 +143,7 @@ export function Mailbox({ title, items, selected, setSelected, open, update, spl
       <header><h2>{title}</h2><small>{visible.length}</small>
         <div className="push"/>
         {title !== '已发送' && <button className="filter" aria-pressed={unreadOnly} onClick={() => { setSelected(null); setUnreadOnly(!unreadOnly) }}>未读</button>}
-        <button className="icon layout-button" title={split ? '切换为单栏' : '切换为分栏'} onClick={toggleSplit}>{split ? <List/> : <PanelRight/>}</button>
+        <button className="icon layout-button" aria-label={split ? '切换为单栏' : '切换为分栏'} onClick={toggleSplit}>{split ? <List/> : <PanelRight/>}</button>
       </header>
       <MailRows items={visible} selected={selected?.id} open={open} update={update}/>
     </section>

@@ -25,7 +25,7 @@ function Overlay({ title, close, children }) {
     return () => dialog.close()
   }, [])
   return <dialog className="overlay" ref={ref} onCancel={close} onClick={e => { if (e.target === ref.current) close() }}>
-    <div><header><h2>{title}</h2><button className="icon push" title="关闭" onClick={close}><X/></button></header>
+    <div><header><h2>{title}</h2><button className="icon push" aria-label="关闭" onClick={close}><X/></button></header>
       <div className="options">{children}</div>
     </div>
   </dialog>
@@ -160,24 +160,24 @@ export default function App() {
           <Icon/>{label}{counts[id] > 0 && <span className="count push">{counts[id]}</span>}
         </button>)}
       </section>)}</nav>
-      <button className="profile" onClick={() => go('settings')} title="外观设置">
+      <button className="profile" onClick={() => go('settings')} data-tooltip="外观设置">
         <span className="avatar blue">S</span><span>Shuo<small>预览账号</small></span><Settings2 className="push"/>
       </button>
     </aside>
     <div className="workspace">
       <div className="toolbar">
-        <button className="icon desktop-toggle" title="切换侧栏" onClick={() => setCollapsed(!collapsed)}><PanelLeft/></button>
-        <button className="icon mobile-toggle" title="打开菜单" onClick={() => setMobile(true)}><Menu/></button>
-        <label className="search"><Search/><input ref={search} placeholder="搜索邮件、联系人…" value={query}
+        <button className="icon desktop-toggle" aria-label="切换侧栏" onClick={() => setCollapsed(!collapsed)}><PanelLeft/></button>
+        <button className="icon mobile-toggle" aria-label="打开菜单" onClick={() => setMobile(true)}><Menu/></button>
+        <label className="search"><Search/><input ref={search} data-tooltip="搜索邮件和联系人" data-shortcut={navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'} placeholder="搜索邮件、联系人…" value={query}
           onChange={e => { const value = e.target.value; setQuery(value); go(value.trim() ? 'search' : 'home') }}/>
-          {query ? <button className="icon" title="清空搜索" onClick={() => go('home')}><X/></button> : <kbd>{navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>}
+          {query ? <button className="icon" aria-label="清空搜索" onClick={() => go('home')}><X/></button> : <kbd>{navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'}</kbd>}
         </label>
         <div className="push"/>
-        <button className="mobile-write icon" title="写邮件" onClick={() => compose()}><SquarePen/></button>
-        <button className="icon theme-button" title="切换外观" onClick={() => show('settings')}><ThemeIcon/></button>
-        <button className="icon bell" title="待办提醒" onClick={() => show('tasks')}><Bell/>{tasks.some(t => !t.done) && <span className="dot"/>}</button>
+        <button className="mobile-write icon" aria-label="写邮件" onClick={() => compose()}><SquarePen/></button>
+        <button className="icon theme-button" aria-label="切换外观" onClick={() => show('settings')}><ThemeIcon/></button>
+        <button className="icon bell" aria-label="待办提醒" onClick={() => show('tasks')}><Bell/>{tasks.some(t => !t.done) && <span className="dot"/>}</button>
         <span className="divider"/>
-        <button className="action tinted ai-toggle" aria-pressed={panel} title="AI 助手" onClick={() => page === 'assistant' ? go('home') : setPanel(!panel)}>
+        <button className="action tinted ai-toggle" aria-pressed={panel} aria-label={page === 'assistant' ? '工作台' : 'AI 助手'} data-tip-detail={page === 'assistant' ? undefined : '查询邮件、生成摘要或起草回复。'} onClick={() => page === 'assistant' ? go('home') : setPanel(!panel)}>
           {page === 'assistant' ? <><LayoutGrid/><span>工作台</span></> : <><Sparkles/><span>AI 助手</span></>}
         </button>
       </div>
@@ -199,7 +199,7 @@ export default function App() {
       {overlay === 'contacts' && inbox.filter(m => !['figma', 'notion'].includes(m.color)).map(m =>
         <button key={m.id} onClick={() => compose({ to: m.email })}><Avatar mail={m}/>{m.from}<small>{m.email}</small><Mail className="push"/></button>)}
       {overlay === 'templates' && templates.map(t => <button key={t.subject} onClick={() => compose(t)}><Files/>{t.subject}<ChevronRight className="push"/></button>)}
-      {overlay === 'tasks' && tasks.map(task => <button key={task.id} disabled={!task.mail} onClick={() => open(inbox.find(m => m.id === task.mail))}>
+      {overlay === 'tasks' && tasks.map(task => <button key={task.id} data-tooltip={!task.mail ? '此待办未关联邮件' : undefined} disabled={!task.mail} onClick={() => open(inbox.find(m => m.id === task.mail))}>
         {task.done ? <CircleCheck/> : <Bell/>}{task.name}<small className="push">{task.time}</small></button>)}
       {overlay === 'drafts' && (drafts.length ? drafts.map(d => <button key={d.id} onClick={() => compose(d)}><FilePenLine/>{d.subject || '无主题'}<ChevronRight className="push"/></button>) : <p>暂无草稿，关闭写信窗口时会自动保存。</p>)}
     </Overlay>}

@@ -428,7 +428,7 @@ export default function SettingsPage() {
                     type="button"
                     className={styles.presetBtn}
                     onClick={() => applyPreset(p)}
-                    title={p.description}
+                    data-tooltip={p.name} data-tip-detail={p.description}
                   >
                     {p.name}
                   </button>
@@ -606,6 +606,7 @@ export default function SettingsPage() {
                 onClick={handleTestWecom}
                 loading={wecomTesting}
                 disabled={!wecomSettings?.wecom_push_enabled}
+                data-disabled-reason={wecomTesting ? '正在发送测试消息' : '请先开启企业微信推送'}
               >
                 发送测试
               </Button>
@@ -802,7 +803,7 @@ function SmtpCard({
           </div>
           <div className={styles.cardEmail}>{config.username}</div>
         </div>
-        <button className={styles.cardActionBtn} onClick={onEdit} title="编辑">
+        <button className={styles.cardActionBtn} onClick={onEdit} aria-label="编辑">
           <Icon name="edit" size={14} />
         </button>
       </div>

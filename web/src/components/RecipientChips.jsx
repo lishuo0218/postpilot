@@ -276,7 +276,6 @@ export function RecipientChips({
             type="button"
             className={styles.pickerBtn}
             onClick={onOpenPicker}
-            title="从通讯录选择"
             aria-label="从通讯录选择"
           >
             <Icon name="contacts" size={18} />
