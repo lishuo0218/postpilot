@@ -19,7 +19,7 @@
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Icon } from './Icon';
-import { isValidEmail, debounce } from '../lib/utils';
+import { isValidEmail } from '../lib/utils';
 import { searchContacts } from '../lib/composeApi';
 import styles from './RecipientChips.module.css';
 
@@ -39,36 +39,26 @@ export function RecipientChips({
   const inputRef = useRef(null);
   const containerRef = useRef(null);
 
-  // 防抖搜索联系人
-  const debouncedSearch = useCallback(
-    debounce(async (keyword) => {
-      if (!keyword.trim() || keyword.trim().length < 1) {
-        setSuggestions([]);
-        return;
-      }
-      try {
-        const contacts = await searchContacts(keyword.trim());
-        // 过滤掉已添加的
-        const existingEmails = new Set(chips.map((c) => c.email.toLowerCase()));
-        setSuggestions(contacts.filter((c) => !existingEmails.has(c.email.toLowerCase())));
-      } catch (err) {
-        setSuggestions([]);
-      }
-    }, 250),
-    [chips]
-  );
-
-  // 输入变化时搜索
   useEffect(() => {
-    if (input.trim()) {
-      debouncedSearch(input);
-      setShowSuggestions(true);
-    } else {
-      setSuggestions([]);
-      setShowSuggestions(false);
+    setSuggestions([])
+    setActiveIndex(-1)
+    if (!input.trim()) {
+      setShowSuggestions(false)
+      return
     }
-    setActiveIndex(-1);
-  }, [input, debouncedSearch]);
+    setShowSuggestions(true)
+    let active = true
+    const timer = setTimeout(async () => {
+      try {
+        const contacts = await searchContacts(input.trim())
+        const existing = new Set(chips.map(c => c.email.toLowerCase()))
+        if (active) setSuggestions(contacts.filter(c => !existing.has(c.email.toLowerCase())))
+      } catch {
+        if (active) setSuggestions([])
+      }
+    }, 250)
+    return () => { active = false; clearTimeout(timer) }
+  }, [input, chips])
 
   // 添加芯片
   const addChip = useCallback((email, name) => {
@@ -222,16 +212,9 @@ export function RecipientChips({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           onBlur={() => {
-            // 延迟关闭，避免点击建议时先失焦
-            setTimeout(() => {
-              if (!input.trim()) {
-                setShowSuggestions(false);
-              }
-              // 失焦时如果有未确认的输入，尝试添加
-              if (input.trim() && isValidEmail(input.trim())) {
-                commitInput();
-              }
-            }, 150);
+            // Suggestions prevent mousedown focus changes, so commit before the next click.
+            setShowSuggestions(false)
+            if (input.trim() && isValidEmail(input.trim())) commitInput()
           }}
           placeholder={chips.length === 0 ? placeholder : ''}
         />

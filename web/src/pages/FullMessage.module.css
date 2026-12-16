@@ -8,9 +8,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 16px 24px;
-  background: var(--glass-strong);
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  background: var(--paper);
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
@@ -21,18 +19,18 @@
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
 }
 
 .logo {
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-sm);
 }
 
 .title {
   font-size: var(--fs-md);
   font-weight: 700;
+  letter-spacing: -.04em;
   color: var(--text);
 }
 
@@ -64,9 +62,7 @@
 }
 
 .card {
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-md), inset 0 1px 0 var(--inset-hi);
@@ -152,3 +148,9 @@
     padding: 16px;
   }
 }
+
+.page { height:100dvh; overflow:auto; background:var(--side) }
+.title { font-size:20px; letter-spacing:-.6px }
+.card { border-radius:16px; box-shadow:var(--shadow) }
+.cardBody { overflow-wrap:anywhere }
+.content { font-size:16px; line-height:1.9 }

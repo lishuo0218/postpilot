@@ -1,3 +1,4 @@
+import { Segments } from '../components/Segments'
 /**
  * 发送日志页面
  *
@@ -20,7 +21,7 @@ import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { HtmlPreview } from '../components/HtmlPreview';
 import { PreviewModal } from '../components/PreviewModal';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchEmailLogs,
   fetchTrackingDetail,
@@ -33,6 +34,7 @@ import styles from './Logs.module.css';
 const PAGE_SIZE = 20;
 
 export default function LogsPage() {
+  const [layout, setLayout] = useState('rows')
   const toast = useToast();
 
   /* ---------- 列表数据 ---------- */
@@ -221,8 +223,8 @@ export default function LogsPage() {
   return (
     <div className={styles.page}>
       <PageHeader
-        title="发送日志"
-        description="查看邮件发送历史与阅读追踪"
+        title="已发送"
+        description={pagination.total + " 条发送记录 · 选择一封邮件查看投递状态与阅读追踪"}
         actions={
           <Button
             variant="outline"
@@ -238,26 +240,9 @@ export default function LogsPage() {
 
       {/* ============ 筛选栏 ============ */}
       <div className={styles.toolbar}>
-        <div className={styles.filterGroup}>
-          <button
-            className={`${styles.filterBtn} ${filter === 'all' ? styles.filterActive : ''}`}
-            onClick={() => setFilter('all')}
-          >
-            全部
-          </button>
-          <button
-            className={`${styles.filterBtn} ${filter === 'normal' ? styles.filterActive : ''}`}
-            onClick={() => setFilter('normal')}
-          >
-            普通发送
-          </button>
-          <button
-            className={`${styles.filterBtn} ${filter === 'forward' ? styles.filterActive : ''}`}
-            onClick={() => setFilter('forward')}
-          >
-            自动转发
-          </button>
-        </div>
+        <Segments label="发送类型" value={filter} onChange={setFilter}
+          options={[['all','全部'],['normal','普通发送'],['forward','自动转发']]}/>
+        <Segments label="显示方式" value={layout} onChange={setLayout} options={[['rows','列表'],['cards','卡片']]}/>
       </div>
 
       {/* ============ 批量操作栏 ============ */}
@@ -301,7 +286,7 @@ export default function LogsPage() {
             </label>
           )}
 
-          <div className={styles.cardGrid}>
+          <div className={layout === 'rows' ? styles.listRows : styles.cardGrid}>
             {logs.map((log) => (
               <LogCard
                 key={logKey(log)}
@@ -317,7 +302,7 @@ export default function LogsPage() {
             page={pagination.page}
             pageSize={pagination.pageSize}
             total={pagination.total}
-            onChange={setPage}
+            onChange={n => { setSelected(new Set()); setPage(n) }}
           />
         </>
       )}
@@ -395,6 +380,7 @@ function LogCard({ log, selected, onSelect, onOpen }) {
     <div
       className={`${styles.card} ${selected ? styles.cardSelected : ''}`}
       onClick={onOpen}
+      onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen() }}
       role="button"
       tabIndex={0}
     >

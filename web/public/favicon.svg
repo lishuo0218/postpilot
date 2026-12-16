@@ -1,21 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 600 600">
+  <title>PostPilot</title>
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#4f46e5"/>
-      <stop offset="1" stop-color="#7c3aed"/>
+    <linearGradient id="left" gradientUnits="userSpaceOnUse" x1="66" y1="242" x2="204" y2="4">
+      <stop stop-color="#0022ef"/>
+      <stop offset=".54" stop-color="#004fff"/>
+      <stop offset="1" stop-color="#008aff"/>
     </linearGradient>
-    <linearGradient id="hi" x1="0" y1="0" x2="0" y2="40" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.35"/>
-      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="311" y1="198" x2="351" y2="238">
+      <stop stop-color="#00178c" stop-opacity=".74"/>
+      <stop offset=".9" stop-color="#0035ca" stop-opacity="0"/>
     </linearGradient>
-    <clipPath id="boxClip">
-      <rect width="64" height="64" rx="14"/>
-    </clipPath>
+    <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="106" y1="382" x2="520" y2="-10">
+      <stop stop-color="#0026f8"/>
+      <stop offset=".36" stop-color="#006eff"/>
+      <stop offset=".69" stop-color="#009bff"/>
+      <stop offset="1" stop-color="#00d4fc"/>
+    </linearGradient>
   </defs>
-  <g clip-path="url(#boxClip)">
-    <rect width="64" height="64" fill="url(#bg)"/>
-    <rect width="64" height="40" fill="url(#hi)"/>
+  <g transform="translate(2 116)">
+    <path fill="url(#left)" d="M0 286V133C0 58 56 0 134 0H181C232 0 273 17 305 57L236 165L238 140C238 100 207 72 166 72H158C120 72 89 102 89 141V251Z"/>
+    <path fill="url(#ribbon)" fill-rule="evenodd" d="
+      M0 286C0 244 46 213 96 213H164C199 213 226 182 243 150C262 112 272 74 298 49
+      C329 17 370 0 419 0H457C536 0 596 61 596 140S536 280 451 280H357V325
+      C357 350 337 368 312 368H303C279 368 258 350 258 325V254
+      C230 273 197 280 161 280H96V325C96 349 77 368 53 368H44C19 368 0 349 0 325Z
+      M357 120V213H434C475 213 507 181 507 140S475 72 435 72H430C397 72 374 91 357 120Z"/>
+    <path fill="url(#fold)" d="M357 120C325 176 299 224 258 254V325L357 265Z"/>
   </g>
-  <rect x="14" y="20" width="36" height="24" rx="3" fill="none" stroke="#ffffff" stroke-width="3.5"/>
-  <path d="M14 22 L32 36 L50 22" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -92,7 +92,7 @@ export default function EmailViewPage() {
     <div className={styles.page}>
       <PageHeader
         title="邮件详情"
-        description="通过签名链接查看"
+        description="来自邮件通知"
         actions={
           <Button variant="ghost" size="sm" icon="arrowLeft" onClick={() => navigate('/inbox')}>
             返回收件箱
@@ -100,6 +100,9 @@ export default function EmailViewPage() {
         }
       />
 
+      <div className="control-line">
+        <Button variant="outline" size="sm" icon="inbox" onClick={() => navigate('/inbox?id=' + email.id)}>在收件箱中回复或转发</Button>
+      </div>
       <article className={styles.detail}>
         {/* 主题 */}
         <h1 className={styles.subject}>{email.subject || '(无主题)'}</h1>

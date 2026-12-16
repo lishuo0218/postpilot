@@ -34,7 +34,7 @@ import { Icon } from './Icon';
 import { HtmlPreview } from './HtmlPreview';
 import { buildEmailDocument } from '../lib/emailDocument';
 import { formatFileSize } from '../lib/utils';
-import { useToast } from './Toast';
+import { useToast } from '../lib/useToast';
 import styles from './PreviewModal.module.css';
 
 const SCALE_STEPS = [0.5, 0.75, 1, 1.25, 1.5];
@@ -80,7 +80,7 @@ export function PreviewModal({
     try {
       await navigator.clipboard.writeText(sourceText);
       toast.success('已复制 HTML');
-    } catch (e) {
+    } catch {
       toast.error('复制失败');
     }
   }, [sourceText, toast]);

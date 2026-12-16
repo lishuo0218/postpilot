@@ -42,6 +42,10 @@ export default defineConfig({
     // 实际 Vite 默认带 hash，这里保留默认即可，nonce 注入正则能匹配所有 <script> 标签
     rollupOptions: {
       output: {
+        // Share syntax parsers between the on-demand HTML editing tools.
+        codeSplitting: {
+          groups: [{ name: 'syntax', test: /[\\/]node_modules[\\/]@lezer[\\/]/ }],
+        },
         // 静态资源分目录输出
         assetFileNames: (assetInfo) => {
           const name = assetInfo.name || ''

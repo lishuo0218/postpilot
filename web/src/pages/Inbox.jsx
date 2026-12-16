@@ -1,31 +1,20 @@
-/**
- * 收件箱页面
- *
- * 功能：
- * - 邮件列表（分页 + 筛选：全部/未读 + 账号 + 搜索）
- * - 邮件详情（Drawer 抽屉，iframe 渲染 HTML）
- * - 批量操作（选中 + 标记已读/未读 + 删除）
- * - 手动同步按钮
- * - 同步设置（Drawer：IDLE 实时推送开关、同步范围）
- * - 自动转发（Drawer：启用、目标邮箱、手动转发）
- */
-
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { PageHeader } from '../components/PageHeader';
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { ArrowLeft, CirclePlus, Forward, List, Mail, MailOpen, PanelRight, Settings, RefreshCw, Sparkles } from 'lucide-react'
+import { MailRow, StarButton } from '../components/MailRow'
+import { useWorkspace } from '../lib/workspace'
+import { escapeHtml } from '../lib/utils'
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { Spinner } from '../components/Spinner';
 import { EmptyState } from '../components/EmptyState';
-import { SearchInput } from '../components/SearchInput';
 import { Badge } from '../components/Badge';
 import { Pagination } from '../components/Pagination';
 import { Drawer } from '../components/Drawer';
 import { HtmlPreview } from '../components/HtmlPreview';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input } from '../components/FormField';
-import { Select } from '../components/Select';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchInboxEmails,
   fetchInboxEmail,
@@ -34,7 +23,6 @@ import {
   batchMarkRead,
   deleteInboxEmails,
   syncInbox,
-  fetchUnreadCount,
   fetchInboxSettings,
   saveInboxSettings,
   fetchForwardSettings,
@@ -42,26 +30,38 @@ import {
   forwardEmail,
 } from '../lib/inboxApi';
 import { fetchSmtpConfigs } from '../lib/smtpApi';
-import { subscribe } from '../lib/wsClient';
 import styles from './Inbox.module.css';
 
 const PAGE_SIZE = 20;
 
-export default function InboxPage() {
+export default function InboxPage({ starred = false }) {
   const toast = useToast();
-  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams()
+  const { stars, setStars, revision, refreshMail, compose, ask, setTasks } = useWorkspace()
+  const [split, layout] = useState(() => localStorage.getItem('pilot-layout') !== 'list')
+  const [hasError, setError] = useState(false)
+  const listRequest = useRef(0)
+  const detailRequest = useRef(0)
+  const keyword = params.get('q') || ''
+  const filter = params.get('filter') === 'unread' ? 'unread' : 'all'
+  const accountId = params.get('account') || ''
+  const detailId = Number(params.get('id'))
+  const page = Math.max(1, parseInt(params.get('page'), 10) || 1)
+  function change(key, value, reset = false) {
+    const next = new URLSearchParams(params)
+    if (reset) { next.delete('page'); next.delete('id') }
+    if (value) next.set(key, value)
+    else next.delete(key)
+    setParams(next)
+  }
+  const starIds = starred ? stars.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).join(',') : ''
+
 
   /* ---------- 列表数据 ---------- */
   const [emails, setEmails] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, pageSize: PAGE_SIZE, total: 0 });
   const [loading, setLoading] = useState(true);
-  const [unreadCount, setUnreadCount] = useState(0);
 
-  /* ---------- 筛选 ---------- */
-  const [filter, setFilter] = useState('all'); // 'all' | 'unread'
-  const [accountId, setAccountId] = useState('');
-  const [keyword, setKeyword] = useState('');
-  const [page, setPage] = useState(1);
 
   /* ---------- SMTP 账号（筛选用） ---------- */
   const [accounts, setAccounts] = useState([]);
@@ -70,7 +70,7 @@ export default function InboxPage() {
   const [selected, setSelected] = useState(new Set());
 
   /* ---------- 邮件详情 ---------- */
-  const [detailOpen, setDetailOpen] = useState(false);
+  const detailOpen = detailId > 0;
   const [detailEmail, setDetailEmail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -90,59 +90,39 @@ export default function InboxPage() {
   /* ---------- 手动转发 ---------- */
   const [forwardModalOpen, setForwardModalOpen] = useState(false);
   const [forwardTo, setForwardTo] = useState('');
-  const [forwarding, setForwarding] = useState(false);
+  const [, setForwarding] = useState(false);
 
   /* ---------- 批量删除确认 ---------- */
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   /* ---------- 加载列表 ---------- */
   const loadEmails = useCallback(async () => {
-    setLoading(true);
+    const version = ++listRequest.current
+    setLoading(true)
+    setError(false)
     try {
-      const data = await fetchInboxEmails({
-        page,
-        pageSize: PAGE_SIZE,
-        filter,
-        accountId: accountId || undefined,
-        keyword: keyword || undefined,
-      });
-      setEmails(data.emails);
-      setPagination(data.pagination);
+      const data = starred && !starIds ? { emails: [], pagination: {} } : await fetchInboxEmails({
+        page: starred ? 1 : page, pageSize: PAGE_SIZE, filter, accountId, keyword,
+        ids: starred ? starIds.split(',') : undefined,
+      })
+      if (version !== listRequest.current) return
+      setEmails(data.emails)
+      setSelected(prev => new Set(data.emails.filter(m => prev.has(m.id)).map(m => m.id)))
+      setPagination(starred ? { page, pageSize: PAGE_SIZE, total: stars.length } : data.pagination)
     } catch (err) {
-      toast.error(err.message || '加载邮件失败');
+      if (version !== listRequest.current) return
+      setError(true)
+      toast.error(err.message || '加载邮件失败')
     } finally {
-      setLoading(false);
+      if (version === listRequest.current) setLoading(false)
     }
-  }, [page, filter, accountId, keyword, toast]);
-
-  const loadUnreadCount = useCallback(async () => {
-    try {
-      const count = await fetchUnreadCount();
-      setUnreadCount(count);
-    } catch (err) {
-      // 静默
-    }
-  }, []);
+  }, [page, filter, accountId, keyword, starred, starIds, stars.length, toast])
 
   useEffect(() => {
-    loadEmails();
-  }, [loadEmails]);
-
-  useEffect(() => {
-    loadUnreadCount();
-  }, [loadUnreadCount]);
-
-  /* ---------- 实时推送：IMAP IDLE 收到新邮件时刷新列表与未读数 ---------- */
-  useEffect(() => {
-    const unsubscribe = subscribe('new_email', (data) => {
-      const account = (data && (data.accountName || data.accountEmail)) || '';
-      const count = (data && data.newCount) || 0;
-      toast.info(count > 0 ? `收到 ${count} 封新邮件${account ? '（' + account + '）' : ''}` : '收到新邮件');
-      loadEmails();
-      loadUnreadCount();
-    });
-    return unsubscribe;
-  }, [loadEmails, loadUnreadCount, toast]);
+    loadEmails()
+    const request = listRequest
+    return () => { request.current++ }
+  }, [loadEmails, revision])
 
   /* ---------- 加载账号列表 ---------- */
   useEffect(() => {
@@ -153,9 +133,8 @@ export default function InboxPage() {
 
   /* ---------- 筛选变更时重置页码 ---------- */
   useEffect(() => {
-    setPage(1);
     setSelected(new Set());
-  }, [filter, accountId, keyword]);
+  }, [filter, accountId, keyword, page, starIds]);
 
   /* ---------- 选中操作 ---------- */
   const toggleSelect = (id) => {
@@ -178,32 +157,36 @@ export default function InboxPage() {
   const someSelected = selected.size > 0;
 
   /* ---------- 邮件详情 ---------- */
-  const openDetail = async (email) => {
-    setDetailOpen(true);
-    setDetailEmail(email);
-    setDetailLoading(true);
-    try {
-      const full = await fetchInboxEmail(email.id);
-      setDetailEmail(full);
-      // 自动标记已读
-      if (email.is_read === 0) {
-        try {
-          await markEmailRead(email.id, true);
-          loadUnreadCount();
-          // 更新列表中的已读状态
-          setEmails((prev) =>
-            prev.map((e) => (e.id === email.id ? { ...e, is_read: 1 } : e))
-          );
-        } catch (err) {
-          // 标记已读失败不阻塞查看
-        }
+  useEffect(() => {
+    const version = ++detailRequest.current
+    setDetailEmail(null)
+    if (!detailOpen) return
+    setDetailLoading(true)
+    fetchInboxEmail(detailId).then(full => {
+      if (version !== detailRequest.current) return
+      setDetailEmail(full)
+      if (!full.is_read) {
+        markEmailRead(full.id, true).then(() => {
+          if (version === detailRequest.current) setDetailEmail({ ...full, is_read: 1 })
+          refreshMail()
+        }).catch(() => toast.warning('未能同步已读状态'))
       }
-    } catch (err) {
-      toast.error(err.message || '加载邮件详情失败');
-    } finally {
-      setDetailLoading(false);
-    }
-  };
+    }).catch(err => {
+      if (version === detailRequest.current) toast.error(err.message)
+    }).finally(() => {
+      if (version === detailRequest.current) setDetailLoading(false)
+    })
+    const request = detailRequest
+    return () => { request.current++ }
+  }, [detailId, detailOpen, toast, refreshMail])
+
+  async function toggleRead() {
+    try {
+      await markEmailRead(detailEmail.id, !detailEmail.is_read)
+      change('id', null)
+      refreshMail()
+    } catch (err) { toast.error(err.message) }
+  }
 
   /* ---------- 手动同步 ---------- */
   const handleSync = async () => {
@@ -211,8 +194,7 @@ export default function InboxPage() {
     try {
       await syncInbox();
       toast.success('同步完成');
-      loadEmails();
-      loadUnreadCount();
+      refreshMail();
     } catch (err) {
       toast.error(err.message || '同步失败');
     } finally {
@@ -228,8 +210,8 @@ export default function InboxPage() {
       await batchMarkRead(ids, isRead);
       toast.success(`已${isRead ? '标记已读' : '标记未读'} ${ids.length} 封邮件`);
       setSelected(new Set());
-      loadEmails();
-      loadUnreadCount();
+      if (ids.includes(detailId)) setDetailEmail(prev => prev && ({...prev, is_read: Number(isRead)}))
+      refreshMail();
     } catch (err) {
       toast.error(err.message || '操作失败');
     }
@@ -243,9 +225,10 @@ export default function InboxPage() {
       await deleteInboxEmails(ids);
       toast.success(`已删除 ${ids.length} 封邮件`);
       setDeleteOpen(false);
+      setStars(prev => prev.filter(id => !ids.includes(id)))
+      if (ids.includes(detailId)) change('id', null)
       setSelected(new Set());
-      loadEmails();
-      loadUnreadCount();
+      refreshMail();
     } catch (err) {
       toast.error(err.message || '删除失败');
     }
@@ -308,18 +291,6 @@ export default function InboxPage() {
   };
 
   /* ---------- 回复 / 回复全部 ---------- */
-  const replyToEmail = useCallback((replyAll) => {
-    if (!detailEmail) return;
-    const data = buildReplyDraft(detailEmail, replyAll);
-    try {
-      sessionStorage.setItem('replyDraft', JSON.stringify(data));
-    } catch (e) {
-      // 忽略存储失败
-    }
-    setDetailOpen(false);
-    navigate('/compose');
-  }, [detailEmail, navigate]);
-
   /* ---------- 手动转发 ---------- */
   const openForwardModal = () => {
     setForwardTo('');
@@ -344,91 +315,34 @@ export default function InboxPage() {
     }
   };
 
-  /* ---------- 渲染 ---------- */
+  const reply = detailEmail && buildReplyDraft(detailEmail, false)
   return (
-    <div className={styles.page}>
-      <PageHeader
-        title="收件箱"
-        description={
-          unreadCount > 0 ? `${unreadCount} 封未读邮件` : '查看收到的邮件'
-        }
-        actions={
-          <div className={styles.headerActions}>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon="settings"
-              onClick={openSettings}
-            >
-              同步设置
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon="external"
-              onClick={openForward}
-            >
-              自动转发
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              icon="refresh"
-              onClick={handleSync}
-              loading={syncing}
-            >
-              同步邮件
-            </Button>
-          </div>
-        }
-      />
-
-      {/* ============ 筛选栏 ============ */}
-      <div className={styles.toolbar}>
-        <div className={styles.filterGroup}>
-          <button
-            className={`${styles.filterBtn} ${filter === 'all' ? styles.filterActive : ''}`}
-            onClick={() => setFilter('all')}
-          >
-            全部
+    <div className={'mailbox live-mail ' + (detailOpen ? 'reading ' : '') + (split ? 'split' : '')}>
+      <section className="mail-list">
+        <header>
+          <h2>{starred ? '星标邮件' : '收件箱'}</h2>
+          <small>{pagination.total}</small><div className="push"/>
+          {!starred && <>
+            <button className="filter" aria-pressed={filter === 'unread'}
+              onClick={() => change('filter', filter === 'all' ? 'unread' : '', true)}>未读</button>
+            <button className="icon" title="同步邮件" disabled={syncing} onClick={handleSync}><RefreshCw/></button>
+          </>}
+          <button className="icon layout-button" title={split ? '切换为单栏' : '切换为分栏'}
+            onClick={() => { localStorage.setItem('pilot-layout', split ? 'list' : 'split'); layout(!split) }}>
+            {split ? <List/> : <PanelRight/>}
           </button>
-          <button
-            className={`${styles.filterBtn} ${filter === 'unread' ? styles.filterActive : ''}`}
-            onClick={() => setFilter('unread')}
-          >
-            未读
-            {unreadCount > 0 && <Badge variant="danger" size="xs">{unreadCount}</Badge>}
-          </button>
+        </header>
+        <div className="list-filters">
+          <input type="checkbox" aria-label="全选当前页" checked={allSelected} onChange={toggleSelectAll}/>
+          {starred ? <small>星标仅在此浏览器保存</small> : <>
+            <select aria-label="筛选账号" value={accountId} onChange={e => change('account', e.target.value, true)}>
+              <option value="">全部账号</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+            <button className="icon push" title="自动转发" onClick={openForward}><Forward/></button>
+            <button className="icon" title="同步设置" onClick={openSettings}><Settings/></button>
+          </>}
         </div>
-
-        <div className={styles.filterRight}>
-          {accounts.length > 0 && (
-            <div className={styles.accountSelectWrap}>
-              <Select
-                options={[
-                  { value: '', label: '全部账号' },
-                  ...accounts.map((a) => ({ value: a.id, label: a.name })),
-                ]}
-                value={accountId}
-                onChange={setAccountId}
-                searchable={true}
-                searchPlaceholder="搜索账号..."
-                ariaLabel="筛选账号"
-                size="sm"
-              />
-            </div>
-          )}
-          <div className={styles.searchWrap}>
-            <SearchInput
-              value={keyword}
-              onChange={setKeyword}
-              placeholder="搜索主题、发件人..."
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* ============ 批量操作栏 ============ */}
+        {keyword && <button className="query-chip" onClick={() => change('q', null, true)}>搜索「{keyword}」 ×</button>}
       {someSelected && (
         <div className={styles.batchBar}>
           <label className={styles.selectAllLabel}>
@@ -453,84 +367,40 @@ export default function InboxPage() {
         </div>
       )}
 
-      {/* ============ 邮件列表 ============ */}
-      {loading ? (
-        <div className={styles.loadingState}><Spinner /></div>
-      ) : emails.length === 0 ? (
-        <EmptyState
-          icon="inbox"
-          title={keyword ? '未找到匹配的邮件' : '收件箱为空'}
-          description={keyword ? '尝试调整搜索条件' : '点击「同步邮件」拉取新邮件'}
-          action={
-            !keyword && (
-              <Button variant="primary" size="sm" icon="refresh" onClick={handleSync} loading={syncing}>
-                同步邮件
-              </Button>
-            )
-          }
-        />
-      ) : (
-        <>
-          {!someSelected && (
-            <label className={styles.selectAllRow}>
-              <input
-                type="checkbox"
-                checked={allSelected}
-                onChange={toggleSelectAll}
-              />
-              <span>全选当前页</span>
-            </label>
-          )}
 
-          <div className={styles.mailList}>
-            {emails.map((email) => (
-              <MailItem
-                key={email.id}
-                email={email}
-                selected={selected.has(email.id)}
-                onSelect={() => toggleSelect(email.id)}
-                onOpen={() => openDetail(email)}
-              />
-            ))}
+        {loading ? <div className="empty"><Spinner/></div> : hasError ?
+          <div className="empty"><button className="link" onClick={loadEmails}>加载失败，重新加载</button></div> :
+          emails.length === 0 ? <EmptyState icon="inbox" title={starred ? '此页暂无星标邮件' : keyword ? '未找到匹配的邮件' : filter === 'unread' ? '没有未读邮件' : '收件箱为空'}
+            action={page > 1 ? <Button onClick={() => change('page', page - 1, true)}>上一页</Button> : !starred && !keyword && filter === 'all' && <Button onClick={handleSync} loading={syncing}>同步邮件</Button>}/> :
+          <div className="rows">{emails.map(mail => <MailRow key={mail.id} mail={mail}
+            selected={detailId === mail.id} open={() => change('id', mail.id)}
+            checked={selected.has(mail.id)} onCheck={() => toggleSelect(mail.id)}/>)}</div>}
+        {pagination.total > PAGE_SIZE && <Pagination page={page} pageSize={PAGE_SIZE} total={pagination.total}
+          onChange={n => change('page', n, true)}/>}
+      </section>
+      {detailOpen ? <article className="reader" key={detailId}>
+        <div className="reader-tools">
+          <button className="icon" title="返回列表" onClick={() => change('id', null)}><ArrowLeft/></button>
+          {detailEmail && <>
+            <button className="icon push" title="加入待办" onClick={() => {
+              setTasks(prev => [{ id: Date.now(), name: detailEmail.subject || '回复邮件', mail: detailId }, ...prev.filter(t => t.mail !== detailId)])
+              toast.success('已加入工作台待办')
+            }}><CirclePlus/></button>
+            <button className="icon" title={detailEmail.is_read ? '标为未读' : '标为已读'} onClick={toggleRead}>
+              {detailEmail.is_read ? <Mail/> : <MailOpen/>}</button>
+            <StarButton id={detailId}/>
+            <button className="icon" title="转发" onClick={openForwardModal}><Forward/></button>
+          </>}
+        </div>
+        {detailLoading ? <Spinner/> : detailEmail ? <>
+          <EmailDetail email={detailEmail} summarize={() => ask('请读取收件箱邮件 ID ' + detailId + ' 并概括主要内容、截止时间与待办。只做分析。')}/>
+          <div className="reply-bar">
+            <Button variant="outline" icon="reply" onClick={() => compose(reply)}>回复</Button>
+            <Button variant="ghost" icon="replyAll" onClick={() => compose(buildReplyDraft(detailEmail, true))}>回复全部</Button>
+            <button className="action tinted" onClick={() => ask('请读取收件箱邮件 ID ' + detailId + '，仅起草回复正文，不发送，也不要包含主题、解释或引用。', reply)}><Sparkles/>AI 回复</button>
           </div>
-
-          <Pagination
-            page={pagination.page}
-            pageSize={pagination.pageSize}
-            total={pagination.total}
-            onChange={setPage}
-          />
-        </>
-      )}
-
-      {/* ============ 邮件详情抽屉 ============ */}
-      <Drawer
-        open={detailOpen}
-        onClose={() => setDetailOpen(false)}
-        title="邮件详情"
-        size="lg"
-        footer={
-          detailEmail && (
-            <>
-              <Button variant="outline" size="sm" icon="reply" onClick={() => replyToEmail(false)}>
-                回复
-              </Button>
-              <Button variant="outline" size="sm" icon="replyAll" onClick={() => replyToEmail(true)}>
-                回复全部
-              </Button>
-              <Button variant="ghost" size="sm" icon="external" onClick={openForwardModal}>
-                转发
-              </Button>
-            </>
-          )
-        }
-      >
-        {detailLoading ? (
-          <div className={styles.detailLoading}><Spinner /></div>
-        ) : detailEmail ? (
-          <EmailDetail email={detailEmail} />
-        ) : null}
-      </Drawer>
+        </> : <div className="empty">无法加载此邮件</div>}
+      </article> : <div className="empty reader-placeholder"><MailOpen/>选择一封邮件阅读</div>}
 
       {/* ============ 同步设置抽屉 ============ */}
       <Drawer
@@ -681,62 +551,7 @@ export default function InboxPage() {
   );
 }
 
-/* ---------- 邮件列表项 ---------- */
-
-function MailItem({ email, selected, onSelect, onOpen }) {
-  const isUnread = email.is_read === 0;
-
-  return (
-    <div
-      className={`${styles.mailItem} ${isUnread ? styles.mailUnread : ''} ${selected ? styles.mailSelected : ''}`}
-      onClick={onOpen}
-      role="button"
-      tabIndex={0}
-    >
-      <input
-        type="checkbox"
-        checked={selected}
-        onChange={(e) => {
-          e.stopPropagation();
-          onSelect();
-        }}
-        onClick={(e) => e.stopPropagation()}
-        className={styles.mailCheckbox}
-      />
-
-      <div className={styles.mailAvatar}>
-        {(email.from_name || email.from_email || '?').charAt(0).toUpperCase()}
-      </div>
-
-      <div className={styles.mailContent}>
-        <div className={styles.mailTopRow}>
-          <span className={styles.mailFrom}>
-            {email.from_name || email.from_email}
-          </span>
-          {email.hasAttachments && (
-            <Icon name="attach" size={12} className={styles.mailAttachIcon} />
-          )}
-          <span className={styles.mailDate}>
-            {formatMailDate(email.received_at)}
-          </span>
-        </div>
-        <div className={styles.mailSubject}>
-          {isUnread && <span className={styles.unreadDot} />}
-          {email.subject || '(无主题)'}
-        </div>
-        <div className={styles.mailPreview}>
-          {email.account_name && (
-            <Badge variant="neutral" size="xs">{email.account_name}</Badge>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------- 邮件详情 ---------- */
-
-function EmailDetail({ email }) {
+function EmailDetail({ email, summarize }) {
   const toast = useToast();
   const [downloadingIndex, setDownloadingIndex] = useState(-1);
 
@@ -831,6 +646,7 @@ function EmailDetail({ email }) {
         </div>
       )}
 
+      <button className="action tinted" onClick={summarize}><Sparkles/>AI 摘要</button>
       <div className={styles.detailBody}>
         {email.body_html ? (
           <HtmlPreview
@@ -852,7 +668,7 @@ function EmailDetail({ email }) {
  * 构造回复草稿数据，供写邮件页预填
  * @param {Object} email 原邮件详情
  * @param {boolean} replyAll 是否回复全部
- * @returns {Object} { to, cc, subject, body, smtpConfigId }
+ * @returns {Object} { to, cc, subject, quote, smtpConfigId }
  */
 function buildReplyDraft(email, replyAll) {
   // 收件人：原发件人
@@ -882,13 +698,13 @@ function buildReplyDraft(email, replyAll) {
   const subject = /^re:\s*/i.test(origSubject) ? origSubject : `Re: ${origSubject}`;
 
   // 引用原文
-  const body = buildQuoteBlock(email);
+  const quote = buildQuoteBlock(email);
 
   return {
     to,
     cc,
     subject,
-    body,
+    quote,
     smtpConfigId: email.smtp_config_id ? String(email.smtp_config_id) : '',
   };
 }
@@ -904,10 +720,10 @@ function buildQuoteBlock(email) {
       })
     : '';
   const sender = email.from_name || email.from_email || '';
-  const origBody = email.body_html || email.body_text || '';
+  const origBody = email.body_html || escapeHtml(email.body_text || '').replaceAll('\n', '<br>');
 
   return `<blockquote style="margin:16px 0 0;padding:8px 16px;border-left:3px solid #ddd;color:#666;">
-<p style="margin:0 0 8px;font-size:13px;">${date ? `在 ${date}，` : ''}${sender} 写道：</p>
+<p style="margin:0 0 8px;font-size:13px;">${date ? `在 ${date}，` : ''}${escapeHtml(sender)} 写道：</p>
 ${origBody}
 </blockquote>`;
 }
@@ -926,18 +742,6 @@ function parseEmailList(str) {
     }
     return { email: trimmed, name: '' };
   }).filter((r) => r.email);
-}
-
-function formatMailDate(dateStr) {
-  if (!dateStr) return '';
-  const d = new Date(dateStr);
-  const now = new Date();
-  const diff = now - d;
-  if (diff < 60000) return '刚刚';
-  if (diff < 3600000) return Math.floor(diff / 60000) + '分钟前';
-  if (diff < 86400000) return Math.floor(diff / 3600000) + '小时前';
-  if (diff < 604800000) return Math.floor(diff / 86400000) + '天前';
-  return d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
 }
 
 function formatFileSize(bytes) {

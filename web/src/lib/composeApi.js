@@ -196,7 +196,7 @@ export async function aiChatStream(messages, context = {}, options = {}) {
     try {
       const data = await res.json();
       message = data.error || message;
-    } catch (e) {}
+    } catch {}
     throw new Error(message);
   }
 
@@ -214,7 +214,7 @@ export async function aiChatStream(messages, context = {}, options = {}) {
     let data;
     try {
       data = JSON.parse(dataStr);
-    } catch (e) {
+    } catch {
       return;
     }
 

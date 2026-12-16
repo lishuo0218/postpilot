@@ -27,6 +27,16 @@ router.get('/emails', async (req, res) => {
     let whereSql = 'WHERE e.user_id = ?';
     const params = [req.user.id];
 
+    // 星标保存在客户端，仅返回当前账户有权访问的这一页邮件。
+    if (req.query.ids !== undefined) {
+      const ids = String(req.query.ids).split(',');
+      if (ids.length > 100 || ids.some(id => !/^[1-9]\d{0,18}$/.test(id))) {
+        return res.status(400).json({ error: '无效的邮件编号' });
+      }
+      whereSql += ' AND e.id IN (' + ids.map(() => '?').join(',') + ')';
+      params.push(...ids);
+    }
+
     if (filter === 'unread') {
       whereSql += ' AND e.is_read = 0';
     }

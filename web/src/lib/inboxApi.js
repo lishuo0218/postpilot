@@ -25,6 +25,7 @@ export async function fetchInboxEmails(opts = {}) {
   if (opts.pageSize) params.set('pageSize', opts.pageSize);
   if (opts.filter) params.set('filter', opts.filter);
   if (opts.accountId) params.set('accountId', opts.accountId);
+  if (opts.ids) params.set('ids', opts.ids.join(','));
   if (opts.keyword) params.set('keyword', opts.keyword);
   const data = await api('/api/inbox/emails?' + params.toString());
   return {
@@ -96,7 +97,7 @@ export async function downloadInboxAttachment(emailId, index, filename) {
     res = await fetch(`/api/inbox/emails/${emailId}/attachments/${index}`, {
       headers: { 'X-Requested-With': 'XMLHttpRequest' },
     });
-  } catch (err) {
+  } catch {
     throw new Error('网络请求失败，请检查连接');
   }
 
@@ -105,7 +106,7 @@ export async function downloadInboxAttachment(emailId, index, filename) {
     try {
       const data = await res.json();
       if (data && data.error) message = data.error;
-    } catch (err) { /* 非 JSON 响应，使用默认提示 */ }
+    } catch { /* 非 JSON 响应，使用默认提示 */ }
     if (res.status === 401) message = '登录已过期，请重新登录';
     throw new Error(message);
   }
@@ -117,7 +118,7 @@ export async function downloadInboxAttachment(emailId, index, filename) {
   const disposition = res.headers.get('content-disposition') || '';
   const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
   if (utf8Match) {
-    try { name = decodeURIComponent(utf8Match[1]); } catch (err) { /* 保持默认 */ }
+    try { name = decodeURIComponent(utf8Match[1]); } catch { /* 保持默认 */ }
   }
 
   const url = URL.createObjectURL(blob);

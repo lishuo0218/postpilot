@@ -1,3 +1,4 @@
+import { useWorkspace } from '../lib/workspace'
 /**
  * 邮件模板页面
  *
@@ -17,9 +18,9 @@ import { SearchInput } from '../components/SearchInput';
 import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input } from '../components/FormField';
-import { HtmlEditor } from '../components/HtmlEditor';
+import { HtmlEditor } from '../components/LazyEditor';
 import { PreviewModal } from '../components/PreviewModal';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchTemplates,
   createTemplate,
@@ -29,6 +30,7 @@ import {
 import styles from './Templates.module.css';
 
 export default function TemplatesPage() {
+  const { compose } = useWorkspace()
   const toast = useToast();
 
   /* ---------- 数据 ---------- */
@@ -150,7 +152,7 @@ export default function TemplatesPage() {
     <div className={styles.page}>
       <PageHeader
         title="邮件模板"
-        description="管理邮件模板，支持 HTML 编辑和变量"
+        description={templates.length + " 个模板 · 选择模板直接写信，或编辑 HTML 和变量"}
         actions={
           <Button variant="primary" size="sm" icon="plus" onClick={openNew}>
             新建模板
@@ -216,6 +218,7 @@ export default function TemplatesPage() {
                     {formatDate(t.updated_at)}
                   </span>
                   <div className={styles.cardActions}>
+                    <button className="link" onClick={() => compose({ template: t, subject: t.subject || '' })}>用此模板</button>
                     <button
                       className={styles.cardActionBtn}
                       onClick={() => openPreview(t)}

@@ -1,3 +1,5 @@
+import { useSearchParams } from 'react-router-dom'
+import { useWorkspace } from '../lib/workspace'
 /**
  * 通讯录页面
  *
@@ -18,7 +20,7 @@ import { Badge } from '../components/Badge';
 import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input, Textarea, Select } from '../components/FormField';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchContactGroups,
   createContactGroup,
@@ -44,7 +46,12 @@ export default function ContactsPage() {
 
   /* ---------- 筛选 ---------- */
   const [activeGroupId, setActiveGroupId] = useState(''); // '' = 全部
-  const [searchKeyword, setSearchKeyword] = useState('');
+  const [params] = useSearchParams()
+  const [searchKeyword, setSearchKeyword] = useState(params.get('q') || '')
+  useEffect(() => {
+    setSearchKeyword(params.get('q') || '')
+    setActiveGroupId('')
+  }, [params])
 
   /* ---------- 分组编辑 ---------- */
   const [groupModalOpen, setGroupModalOpen] = useState(false);
@@ -253,7 +260,7 @@ export default function ContactsPage() {
     <div className={styles.page}>
       <PageHeader
         title="通讯录"
-        description="管理联系人，查看联系人画像"
+        description={groups.length + " 个分组 · 当前显示 " + contacts.length + " 位联系人"}
         actions={
           <Button variant="primary" size="sm" icon="plus" onClick={openNewContact}>
             添加联系人
@@ -295,6 +302,7 @@ export default function ContactsPage() {
                   key={g.id}
                   className={`${styles.groupItem} ${activeGroupId === g.id ? styles.groupActive : ''}`}
                   onClick={() => setActiveGroupId(g.id)}
+                  onKeyDown={e => { if (e.key === "Enter" && e.target === e.currentTarget) setActiveGroupId(g.id) }}
                   role="button"
                   tabIndex={0}
                 >
@@ -526,6 +534,7 @@ export default function ContactsPage() {
 /* ---------- 联系人卡片 ---------- */
 
 function ContactCard({ contact, onEdit, onProfile }) {
+  const { compose } = useWorkspace()
   const initial = (contact.name || contact.email || '?').charAt(0).toUpperCase();
 
   return (
@@ -537,6 +546,9 @@ function ContactCard({ contact, onEdit, onProfile }) {
           <div className={styles.cardEmail}>{contact.email}</div>
         </div>
         <div className={styles.cardActions}>
+          <button className={styles.cardActionBtn} title="写邮件" onClick={() => compose({ to: [{ name: contact.name, email: contact.email }] })}>
+            <Icon name="compose" size={16}/>
+          </button>
           <button className={styles.cardActionBtn} onClick={onProfile} title="查看画像">
             <Icon name="user" size={14} />
           </button>

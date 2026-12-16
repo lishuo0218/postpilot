@@ -30,12 +30,10 @@
 .table {
   display: flex;
   flex-direction: column;
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  box-shadow: var(--shadow);
   overflow: hidden;
 }
 
@@ -145,7 +143,7 @@
 }
 
 /* ---------- 窄屏适配 ---------- */
-@media (max-width: 860px) {
+@container (max-width: 860px) {
   .row {
     grid-template-columns: 1fr auto;
     grid-auto-flow: row;
@@ -170,4 +168,14 @@
     grid-column: 1 / -1;
     justify-content: flex-start;
   }
+}
+
+.table { box-shadow:none }
+.row { gap:10px }
+.actions { flex-wrap:wrap }
+@container(max-width:920px) {
+  .row { display:grid; grid-template-columns:1fr; gap:7px }
+  .row.headRow { display:none }
+  .actionsCol { justify-content:start }
+  .emailCell,.userMeta { overflow-wrap:anywhere }
 }

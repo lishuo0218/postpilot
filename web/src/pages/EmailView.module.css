@@ -30,12 +30,10 @@
   align-items: center;
   gap: var(--space-3);
   padding: 64px 32px;
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  box-shadow: var(--shadow);
 }
 
 .errorIcon {
@@ -59,12 +57,10 @@
 
 /* ---------- 邮件详情 ---------- */
 .detail {
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  box-shadow: var(--shadow);
   overflow: hidden;
 }
 
@@ -98,7 +94,7 @@
   width: 40px;
   height: 40px;
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   color: var(--text-on-primary);
   display: flex;
   align-items: center;
@@ -106,7 +102,7 @@
   font-size: var(--fs-md);
   font-weight: 600;
   flex-shrink: 0;
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: var(--shadow);
 }
 
 .senderInfo {
@@ -231,7 +227,7 @@
 }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 768px) {
+@container (max-width: 768px) {
   .subject {
     padding: var(--space-4) var(--space-4) var(--space-3);
     font-size: var(--fs-lg);
@@ -258,3 +254,9 @@
     padding: var(--space-4);
   }
 }
+
+.page { max-width:980px }
+.detail { box-shadow:none; border:0; padding:0; overflow-wrap:anywhere }
+.avatar { background:var(--active); color:var(--blue); box-shadow:none }
+.subject { font-size:23px; margin-bottom:16px }
+.bodyText { font-size:15px; line-height:1.85 }

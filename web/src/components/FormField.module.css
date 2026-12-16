@@ -37,8 +37,6 @@
   font-size: var(--fs-sm);
   color: var(--text);
   background: var(--input-bg);
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
   transition: border-color var(--transition-base), background var(--transition-base), box-shadow var(--transition-base);
   outline: none;
   line-height: 1.5;

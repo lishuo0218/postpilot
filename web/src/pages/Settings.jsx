@@ -1,3 +1,4 @@
+import { Segments } from '../components/Segments'
 /**
  * 系统配置页面
  *
@@ -19,7 +20,7 @@ import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input } from '../components/FormField';
 import { Select } from '../components/Select';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchSmtpConfigs,
   createSmtpConfig,
@@ -47,6 +48,7 @@ const WECOM_MODE_OPTIONS = [
 ];
 
 export default function SettingsPage() {
+  const [tab, setTab] = useState('mail')
   const toast = useToast();
 
   /* ---------- SMTP 数据 ---------- */
@@ -104,7 +106,7 @@ export default function SettingsPage() {
           model: data.config.model || '',
         });
       }
-    } catch (err) {
+    } catch {
       // 静默失败
     } finally {
       setAiLoading(false);
@@ -117,7 +119,7 @@ export default function SettingsPage() {
     try {
       const data = await fetchWecomPushSettings();
       setWecomSettings({ ...data.settings, wecom_ai_model: data.wecom_ai_model ?? '' });
-    } catch (err) {
+    } catch {
       // 静默失败
     } finally {
       setWecomLoading(false);
@@ -345,21 +347,23 @@ export default function SettingsPage() {
   return (
     <div className={styles.page}>
       <PageHeader
-        title="系统配置"
-        description="管理发件账号、AI 模型和企业微信推送"
+        title="设置"
+        description="配置邮箱连接、写作模型和消息通知"
         actions={
-          <Button variant="primary" size="sm" icon="plus" onClick={openNew}>
-            添加 SMTP 配置
+          tab === "mail" && <Button variant="primary" size="sm" icon="plus" onClick={openNew}>
+            添加邮箱
           </Button>
         }
       />
 
+      <Segments label="设置分类" value={tab} onChange={setTab}
+        options={[['mail','邮箱账号'], ['ai','AI 模型'], ['wecom','企业微信']]}/>
       {/* ============ SMTP 配置列表 ============ */}
-      <section className={styles.section}>
+      <section hidden={tab !== 'mail'} className={styles.section}>
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitle}>
             <Icon name="mail" size={18} />
-            <span>SMTP 发件配置</span>
+            <span>收发账号</span>
           </div>
         </div>
 
@@ -399,7 +403,7 @@ export default function SettingsPage() {
       </section>
 
       {/* ============ AI 模型配置 ============ */}
-      <section className={styles.section}>
+      <section hidden={tab !== 'ai'} className={styles.section}>
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitle}>
             <Icon name="sparkles" size={18} />
@@ -499,7 +503,7 @@ export default function SettingsPage() {
       </section>
 
       {/* ============ 企业微信推送配置 ============ */}
-      <section className={styles.section}>
+      <section hidden={tab !== 'wecom'} className={styles.section}>
         <div className={styles.sectionHeader}>
           <div className={styles.sectionTitle}>
             <Icon name="bell" size={18} />

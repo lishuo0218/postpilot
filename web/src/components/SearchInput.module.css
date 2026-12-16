@@ -7,8 +7,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--input-bg);
-  backdrop-filter: blur(12px) saturate(150%);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
   transition: border-color var(--transition-base), background var(--transition-base), box-shadow var(--transition-base);
 }
 

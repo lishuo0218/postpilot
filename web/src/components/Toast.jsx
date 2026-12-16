@@ -8,11 +8,11 @@
  *   toast.info('提示信息');
  */
 
-import { createContext, useContext, useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useMemo, useRef } from 'react';
 import { Icon } from './Icon';
 import styles from './Toast.module.css';
 
-const ToastContext = createContext(null);
+import { ToastContext } from '../lib/useToast'
 
 let idCounter = 0;
 
@@ -39,14 +39,14 @@ export function ToastProvider({ children }) {
     return id;
   }, [remove]);
 
-  const toast = {
+  const toast = useMemo(() => ({
     show,
     success: (msg, duration) => show(msg, 'success', duration),
     error: (msg, duration) => show(msg, 'error', duration),
     info: (msg, duration) => show(msg, 'info', duration),
     warning: (msg, duration) => show(msg, 'warning', duration),
     remove,
-  };
+  }), [show, remove]);
 
   return (
     <ToastContext.Provider value={toast}>
@@ -93,12 +93,4 @@ function ToastItem({ toast, onClose }) {
       </button>
     </div>
   );
-}
-
-export function useToast() {
-  const ctx = useContext(ToastContext);
-  if (!ctx) {
-    throw new Error('useToast 必须在 ToastProvider 内使用');
-  }
-  return ctx;
 }

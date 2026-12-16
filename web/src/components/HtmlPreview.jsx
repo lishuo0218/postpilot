@@ -45,7 +45,7 @@ function measureNaturalWidth(doc) {
     const bodyRect = doc.body.getBoundingClientRect();
     const bodyRight = bodyRect.right + scrollX;
     if (bodyRight > maxRight) maxRight = bodyRight;
-  } catch (e) {
+  } catch {
     // 忽略
   }
   return maxRight;
@@ -171,7 +171,7 @@ export function HtmlPreview({
           }
         }
       }
-    } catch (e) {
+    } catch {
       // 跨域或尚未就绪，忽略
     }
   }, [minHeight, fitToWidth]);
@@ -206,13 +206,13 @@ export function HtmlPreview({
             e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
           if (hasInnerScrollableTarget(e.target, doc, delta)) return;
           if (scrollOuterContainers(iframe, delta)) e.preventDefault();
-        } catch (err) {
+        } catch {
           // 忽略
         }
       };
       doc.addEventListener('wheel', onWheel, { passive: false });
       iframe._wheel = onWheel;
-    } catch (e) {
+    } catch {
       // 忽略
     }
   }, [syncHeight, onLoad]);
@@ -232,8 +232,8 @@ export function HtmlPreview({
 
   // 清理 MutationObserver / 滚轮监听
   useEffect(() => {
+    const iframe = iframeRef.current;
     return () => {
-      const iframe = iframeRef.current;
       if (iframe?._mo) {
         iframe._mo.disconnect();
         iframe._mo = null;
@@ -241,7 +241,7 @@ export function HtmlPreview({
       if (iframe?._wheel) {
         try {
           iframe.contentDocument?.removeEventListener('wheel', iframe._wheel);
-        } catch (e) {
+        } catch {
           // iframe 文档已卸载，忽略
         }
         iframe._wheel = null;

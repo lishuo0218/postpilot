@@ -1,3 +1,4 @@
+import { Segments } from '../components/Segments'
 /**
  * 节日祝福页面
  *
@@ -23,7 +24,7 @@ import { Modal } from '../components/Modal';
 import { HtmlPreview } from '../components/HtmlPreview';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input, Select } from '../components/FormField';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchHolidays,
   updateHolidayConfig,
@@ -48,6 +49,7 @@ const TYPE_GROUPS = [
 ];
 
 export default function HolidaysPage() {
+  const [tab, setTab] = useState('all')
   const toast = useToast();
 
   /* ---------- 列表数据 ---------- */
@@ -310,7 +312,7 @@ export default function HolidaysPage() {
     <div className={styles.page}>
       <PageHeader
         title="节日祝福"
-        description="管理节日祝福邮件，定时向联系人发送节日问候"
+        description={holidays.filter(h => h.enabled).length + " 项自动祝福已启用 · 发送前可预览模板或排除联系人"}
         actions={
           <>
             <Button variant="outline" size="sm" icon="refresh" onClick={loadHolidays} loading={loading}>
@@ -323,11 +325,14 @@ export default function HolidaysPage() {
         }
       />
 
+      <Segments label="节日分类" value={tab} onChange={setTab}
+        options={[[ 'all','全部'],['active','已启用'],...TYPE_GROUPS.map(g => [g.type,g.title])]}/>
+      {!loading && !holidays.some(h => tab === 'all' || tab === h.type || (tab === 'active' && h.enabled)) && <div className="empty">暂无符合条件的节日</div>}
       {loading ? (
         <div className={styles.loadingState}><Spinner /></div>
       ) : (
         TYPE_GROUPS.map((group) => {
-          const items = holidays.filter((h) => h.type === group.type);
+          const items = holidays.filter(h => h.type === group.type && (tab === "all" || h.type === tab || (tab === "active" && h.enabled)));
           if (items.length === 0) return null;
           return (
             <section key={group.type} className={styles.section}>

@@ -93,18 +93,27 @@ function sanitizeRedirectPath(raw) {
   }
 }
 
+const authPageStyle = `
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="icon" href="/favicon.svg?v=pp">
+  <style>
+    :root{color-scheme:light dark}
+    body{font:15px/1.7 system-ui,sans-serif;display:grid;place-items:center;min-height:100dvh;margin:0;background:light-dark(#f4f6fa,#14161b);color:light-dark(#1b2433,#edf2fa)}
+    .card{box-sizing:border-box;width:min(440px,92vw);padding:36px;text-align:center;background:light-dark(white,#1b1d22);border-radius:18px;box-shadow:0 10px 42px #132c5112;overflow-wrap:anywhere}
+    .card:before{display:block;content:"PostPilot";padding-top:52px;background:url(/favicon.svg) no-repeat top center/54px;font-size:21px;font-weight:650;letter-spacing:-.04em}
+    h1{font-size:30px;margin:15px 0 0}h2{font-size:19px;margin:14px 0}
+    p,.meta{color:light-dark(#59677a,#bdc6d5);margin:8px 0}
+    .meta{font-size:13px;margin-top:20px}a{color:light-dark(#0768d8,#79b8ff)}
+  </style>`;
+
 function sendOidcError(res, status, title, message) {
-  const color = status === 429 ? '#f39c12' : '#e74c3c';
+
   // message 可能来自查询参数（IdP 回传），必须转义，防止反射型 HTML 注入（<meta refresh> 跳转 / 钓鱼样式）
   const safeTitle = escapeHtml(title);
   const safeMessage = escapeHtml(message);
   res.status(status).send(`
     <!DOCTYPE html>
-    <html><head><meta charset="utf-8"><title>${safeTitle}</title>
-    <style>body{font-family:system-ui;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5;color:#333}
-    .card{text-align:center;padding:40px;background:#fff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);max-width:400px}
-    h1{font-size:48px;margin:0;color:${color}}h2{font-size:18px;margin:12px 0}
-    p{color:#666;font-size:14px;margin:8px 0}a{color:#3498db;text-decoration:none}a:hover{text-decoration:underline}</style></head>
+    <html lang="zh-CN"><head><meta charset="utf-8"><title>${safeTitle} · PostPilot</title>${authPageStyle}</head>
     <body><div class="card"><h1>${status}</h1><h2>${safeTitle}</h2>
     <p>${safeMessage}</p>
     <p><a href="${AUTH_SERVICE_URL}/index.html">返回首页</a></p></div></body></html>
@@ -121,19 +130,13 @@ function sendPendingPage(res, displayName, redirectPath) {
     : '/api/auth/oidc/login';
   res.status(403).send(`
     <!DOCTYPE html>
-    <html><head><meta charset="utf-8">
+    <html lang="zh-CN"><head><meta charset="utf-8">
     <meta http-equiv="refresh" content="20;url=${escapeHtml(retryUrl)}">
-    <title>等待管理员审批</title>
-    <style>body{font-family:system-ui;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0;background:#f5f5f5;color:#333}
-    .card{text-align:center;padding:40px;background:#fff;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);max-width:420px}
-    .icon{font-size:48px}h2{font-size:18px;margin:12px 0}
-    p{color:#666;font-size:14px;margin:8px 0}.meta{color:#999;font-size:12px;margin-top:16px}
-    .spin{display:inline-block;width:14px;height:14px;border:2px solid #ddd;border-top-color:#3498db;border-radius:50%;animation:s 1s linear infinite;vertical-align:-2px;margin-right:6px}
-    @keyframes s{to{transform:rotate(360deg)}}</style></head>
-    <body><div class="card"><div class="icon">&#9203;</div><h2>等待管理员审批</h2>
+    <title>等待管理员审批 · PostPilot</title>${authPageStyle}</head>
+    <body><div class="card"><h2>等待管理员审批</h2>
     <p>账号 <b>${safeName}</b> 已提交访问申请，</p>
     <p>请通知管理员在「用户管理」中批准后即可进入系统。</p>
-    <p class="meta"><span class="spin"></span>每 20 秒自动重试，批准后将自动进入</p></div></body></html>
+    <p class="meta">每 20 秒自动重试，批准后将自动进入</p></div></body></html>
   `);
 }
 

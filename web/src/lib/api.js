@@ -74,7 +74,7 @@ export async function api(url, options = {}) {
   let res;
   try {
     res = await fetch(url, options);
-  } catch (err) {
+  } catch {
     throw new Error('网络请求失败，请检查连接');
   }
 
@@ -121,11 +121,14 @@ export function login(redirectPath) {
 export async function logout() {
   try {
     await api('/api/auth/logout', { method: 'POST' });
-  } catch (err) {
+  } catch {
     // 即使后端退出失败，前端也清除本地状态
   }
   sessionStorage.clear();
-  localStorage.clear();
+  // Preserve account-scoped local tasks and stars, but clear session data.
+  for (const key of Object.keys(localStorage)) {
+    if (!/^postpilot:\d+:(tasks|stars)$/.test(key) && key !== 'theme_mode') localStorage.removeItem(key);
+  }
   // 顶层导航到 GET 登出端点：清 cookie 后 302 认证中心 end_session 销毁 OP 会话（单点登出）
   window.location.href = '/api/auth/logout';
 }

@@ -1,3 +1,4 @@
+import { Segments } from '../components/Segments'
 /**
  * API Token 管理页面
  *
@@ -18,7 +19,7 @@ import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Modal } from '../components/Modal';
 import { FormField, Input } from '../components/FormField';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchApiTokens,
   createApiToken,
@@ -30,6 +31,7 @@ import styles from './ApiTokens.module.css';
 const MAX_TOKENS = 10;
 
 export default function ApiTokensPage() {
+  const [filter, setFilter] = useState('all')
   const toast = useToast();
 
   /* ---------- 列表数据 ---------- */
@@ -146,14 +148,15 @@ export default function ApiTokensPage() {
     }
   };
 
+  const visible = tokens.filter(t => filter === 'all' || (filter === 'active') === (t.is_active === 1))
   const atLimit = tokens.length >= MAX_TOKENS;
 
   /* ---------- 渲染 ---------- */
   return (
     <div className={styles.page}>
       <PageHeader
-        title="API Token"
-        description="管理用于程序化访问的 API 令牌"
+        title="API 令牌"
+        description="管理外部应用的访问权限。新令牌仅在创建时完整显示一次。"
         actions={
           <div className={styles.headerActions}>
             <span className={`${styles.count} ${atLimit ? styles.countWarn : ''}`}>
@@ -172,6 +175,8 @@ export default function ApiTokensPage() {
         }
       />
 
+      <Segments label="令牌状态" value={filter} onChange={setFilter}
+        options={[[ 'all','全部'],['active','已启用'],['inactive','已停用']]}/>
       {loading ? (
         <div className={styles.loadingState}><Spinner /></div>
       ) : tokens.length === 0 ? (
@@ -187,7 +192,8 @@ export default function ApiTokensPage() {
         />
       ) : (
         <div className={styles.cardGrid}>
-          {tokens.map((t) => (
+          {!visible.length && <p>没有符合此状态的令牌</p>}
+          {visible.map((t) => (
             <TokenCard
               key={t.id}
               token={t}

@@ -202,7 +202,7 @@
 }
 
 .messageAi .messageAvatar {
-  background: linear-gradient(135deg, var(--primary), var(--primary-hover));
+  background: var(--primary);
   color: var(--text-on-primary);
 }
 
@@ -589,9 +589,7 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-md);
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--accent-ring);
   overflow: hidden;
   box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
@@ -657,17 +655,17 @@
   gap: 5px;
   padding: 6px 14px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   color: var(--text-on-primary);
   font-size: var(--fs-xs);
   font-weight: 600;
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: var(--shadow);
   transition: all var(--transition-fast);
 }
 
 .applyBtn:hover {
-  background: linear-gradient(135deg, var(--primary-hover), var(--accent-2));
-  box-shadow: 0 8px 22px -4px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  background: var(--primary-hover);
+  box-shadow: var(--shadow);
 }
 
 /* ---------- AI 提问卡片（提问工具结果） ---------- */
@@ -675,9 +673,7 @@
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-md);
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--accent-ring);
   overflow: hidden;
   box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
@@ -779,7 +775,7 @@
   gap: 5px;
   padding: 6px 14px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   color: var(--text-on-primary);
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -787,7 +783,7 @@
 }
 
 .askSubmitBtn:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--primary-hover), var(--accent-2));
+  background: var(--primary-hover);
 }
 
 .askSubmitBtn:disabled {
@@ -832,7 +828,7 @@
   padding: 4px 8px;
   border-radius: var(--radius-sm);
   background: var(--primary-subtle);
-  border: 1px solid rgba(79, 70, 229, 0.20);
+  border: 1px solid rgba(8, 120, 237, 0.20);
   font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
@@ -844,7 +840,7 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: rgba(79, 70, 229, 0.15);
+  background: rgba(8, 120, 237, 0.15);
   color: var(--primary);
   transition: all var(--transition-fast);
 }
@@ -860,9 +856,7 @@
   border-top: 1px solid var(--border-line);
   flex-shrink: 0;
   /* footer 用更不透明的玻璃，确保输入区可读性 */
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
 }
 
 .inputWrap {
@@ -939,14 +933,14 @@
 }
 
 .sendBtn {
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   color: var(--text-on-primary);
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: var(--shadow);
 }
 
 .sendBtn:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--primary-hover), var(--accent-2));
-  box-shadow: 0 8px 22px -4px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  background: var(--primary-hover);
+  box-shadow: var(--shadow);
 }
 
 .sendBtn:disabled {

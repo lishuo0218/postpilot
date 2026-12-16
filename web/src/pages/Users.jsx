@@ -1,3 +1,4 @@
+import { Segments } from '../components/Segments'
 /**
  * 用户管理页面（仅管理员可见）
  *
@@ -13,8 +14,8 @@ import { Spinner } from '../components/Spinner';
 import { EmptyState } from '../components/EmptyState';
 import { Badge } from '../components/Badge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { useToast } from '../components/Toast';
-import { useAuth } from '../lib/auth';
+import { useToast } from '../lib/useToast';
+import { useAuth } from '../lib/useAuth';
 import {
   fetchAllowedUsers,
   approveUser,
@@ -34,6 +35,8 @@ export default function UsersPage() {
   const { user } = useAuth();
   const isAdmin = parseInt(user?.id, 10) === 1;
 
+  const [filter, setFilter] = useState('all')
+  const [term, setTerm] = useState('')
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -99,13 +102,15 @@ export default function UsersPage() {
     );
   }
 
+  const visible = users.filter(u => (filter === 'all' || filter === u.status) &&
+    [u.username, u.nickname, u.email].join(' ').toLowerCase().includes(term.trim().toLowerCase()))
   const pendingCount = users.filter((u) => u.status === 'pending').length;
 
   return (
     <div className={styles.page}>
       <PageHeader
         title="用户管理"
-        description="多用户白名单审批（拉黑/移除仅禁登录，业务数据保留）"
+        description="批准访问申请或限制账号登录。移出白名单后仍保留业务数据。"
         actions={
           <div className={styles.headerActions}>
             {pendingCount > 0 && (
@@ -118,12 +123,17 @@ export default function UsersPage() {
         }
       />
 
+      <div className="control-line">
+        <Segments label="审批状态" value={filter} onChange={setFilter}
+          options={[[ 'all','全部'],['pending','待审批'],['approved','已批准'],['blocked','已拉黑']]}/>
+        <input aria-label="查找用户" placeholder="查找用户名或邮箱" value={term} onChange={e => setTerm(e.target.value)}/>
+      </div>
       {loading ? (
         <div className={styles.loadingState}><Spinner /></div>
-      ) : users.length === 0 ? (
+      ) : visible.length === 0 ? (
         <EmptyState
           icon="user"
-          title="白名单为空"
+          title={users.length ? "没有匹配的用户" : "白名单为空"}
           description="新用户首次登录后会自动出现在这里等待审批"
         />
       ) : (
@@ -135,7 +145,7 @@ export default function UsersPage() {
             <span>申请/更新时间</span>
             <span className={styles.actionsCol}>操作</span>
           </div>
-          {users.map((u) => (
+          {visible.map((u) => (
             <UserRow
               key={u.user_id}
               u={u}

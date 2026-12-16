@@ -1,6 +1,7 @@
 .wrapper {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: 6px;
   width: 100%;
 }
@@ -13,7 +14,7 @@
   padding: 10px 12px;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius-sm);
-  background: var(--glass);
+  background: var(--paper);
   font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
@@ -37,10 +38,10 @@
 }
 
 .manageBtn:hover {
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   border-color: transparent;
   color: var(--text-on-primary);
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: var(--shadow);
 }
 
 /* ---------- 富内容选项 ---------- */
@@ -103,42 +104,6 @@
   flex-shrink: 0;
 }
 
-.meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: var(--fs-xs);
-  color: var(--text-tertiary);
-  padding: 0 2px;
-}
-
-.metaName {
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
-.metaDivider {
-  color: var(--border-strong);
-}
-
-.metaHost {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-}
-
-.metaSecure {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 7px;
-  background: var(--success-light);
-  color: var(--success);
-  border-radius: var(--radius-full);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-}
-
 .manageLink {
   display: inline-flex;
   align-items: center;
@@ -150,9 +115,11 @@
   font-size: var(--fs-xs);
   cursor: pointer;
   transition: color var(--transition-fast);
-  align-self: flex-start;
+  flex:none;
 }
 
 .manageLink:hover {
   color: var(--primary);
 }
+.wrapper>div { min-width:0 }
+.wrapper .optionEmail { font-family:inherit }

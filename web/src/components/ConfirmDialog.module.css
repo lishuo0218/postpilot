@@ -14,8 +14,7 @@
   width: 48px;
   height: 48px;
   border-radius: var(--radius-md);
-  /* 对齐相册弹窗：渐变红底 + 红色边框，圆角方形而非圆形 */
-  background: linear-gradient(135deg, rgba(225, 29, 72, 0.18), rgba(225, 29, 72, 0.10));
+  background: var(--danger-light);
   border: 1px solid rgba(225, 29, 72, 0.20);
   color: var(--danger);
 }

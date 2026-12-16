@@ -1,0 +1,69 @@
+[hidden] { display:none !important }
+:root { --page-inset:clamp(22px,3.3vw,62px) }
+body { overflow:hidden }
+button,input,select,textarea { min-width:0 }
+input[type=checkbox],input[type=radio] { accent-color:var(--primary); cursor:pointer }
+.sidebar .brand { display:flex; align-items:center; color:var(--text) }
+.sidebar nav a { display:flex; align-items:center; height:39px; color:var(--text); padding:0 13px; gap:13px; border-radius:9px; margin-bottom:2px; font-size:14.5px }
+.sidebar nav a svg { color:var(--muted) }
+.sidebar nav a:hover { background:var(--hover) }
+.sidebar nav a[aria-current] { background:var(--active); color:var(--blue); font-weight:600 }
+.sidebar nav a[aria-current] svg { color:inherit }
+.sidebar nav section { margin-bottom:15px }
+.sidebar .brand { height:66px }
+.sidebar .new { margin:10px 4px 16px }
+.profile span:nth-child(2),.profile small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+.profile { padding:12px 8px }
+.options a { display:flex; align-items:center; gap:8px; padding:12px; color:var(--text); border-radius:9px }
+.options a:hover { background:var(--hover) }
+.search { position:relative }
+.search-results { position:absolute; background:var(--paper); border:1px solid var(--line); border-radius:12px; box-shadow:var(--modal-shadow); left:0; top:calc(100% + 6px); min-width:min(350px,88vw); width:100%; z-index:120; color:var(--text) }
+.search-results button { text-align:left; flex-wrap:wrap }
+.page-space>div { max-width:1300px; margin:auto; padding:30px var(--page-inset) 48px; min-width:0 }
+.assistant.expanded { flex:1 }
+.assistant.panel,.ai-shade { z-index:125 }
+.mobile .sidebar { z-index:151 }
+.mobile>.shade { z-index:150 }
+.task-empty { margin:10px 20px 14px; min-height:70px; width:calc(100% - 40px); font-size:14px; color:var(--blue); border:1px dashed var(--border-strong); border-radius:10px }
+.local-note { display:block; margin:8px 22px 0; font-size:12px }
+.shortcuts { flex:0 1 auto; min-height:224px }
+.brief p { overflow-wrap:anywhere }
+.greeting h1 { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.greeting span { flex:none }
+.mail-list header { gap:6px }
+
+.live-mail .mail-list .mail-row { padding-left:10px; gap:18px }
+.live-mail .mail-link .dot { left:29px }
+.live-mail .mail-row input { width:14px; height:14px; flex:none; align-self:center; margin:0 }
+.live-mail .mail-row+.mail-row:before { left:86px }
+.live-mail .reader { padding-bottom:60px }
+.list-filters { display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line); min-height:48px; padding:5px 15px 5px 10px }
+.list-filters select { background:var(--soft); font-size:13px; border:0; color:var(--muted); border-radius:8px; height:32px; padding:0 10px; max-width:55% }
+.query-chip { display:block; overflow-wrap:anywhere; margin:8px; padding:5px 10px; background:var(--tint); color:var(--blue); border-radius:9px }
+.live-mail .reply-bar { flex-wrap:wrap; gap:6px }
+.live-mail .reader .reply-bar button { padding-inline:9px; font-size:13px }
+.write-layer { display:flex; position:fixed; z-index:350; inset:0; background:#10203840 }
+.minimized.action { z-index:140 }
+.draft-line { display:flex; gap:10px; padding:16px; border-bottom:1px solid var(--line); align-items:center }
+.draft-line>button:first-child { flex:1; justify-content:start; text-align:left; overflow-wrap:anywhere; gap:14px }
+.draft-line small { display:block; margin-top:5px }
+.draft-line:hover { background:var(--soft) }
+@media(max-width:600px) {
+  .search-results { position:fixed; left:10px; top:52px; width:calc(100% - 20px) }
+  .shortcuts { min-height:auto }
+}
+@container(max-width:760px) {
+  .page-space>div { padding:18px 15px 36px }
+}
+.segments { display:flex; flex-wrap:wrap; background:var(--soft); align-self:flex-start; gap:2px; padding:4px; width:fit-content; border-radius:10px }
+.segments button { font-size:13px; padding:6px 14px; color:var(--muted); border-radius:7px; line-height:1.45 }
+.segments button:hover { color:var(--text) }
+.segments button[aria-pressed=true] { background:var(--paper); color:var(--blue); box-shadow:0 1px 4px #132c511c }
+.control-line { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px }
+.control-line input { background:var(--soft); border-radius:10px; padding:9px 12px }
+.control-line input:focus { box-shadow:0 0 0 2px var(--accent-ring) }
+.drafts { display:grid; gap:12px }
+@container(max-width:520px) {
+  .segments button { padding:6px 9px; font-size:12px }
+  .control-line input { width:100% }
+}

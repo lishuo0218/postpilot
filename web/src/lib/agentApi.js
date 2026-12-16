@@ -27,7 +27,7 @@ function parseEventBlock(rawEvent) {
   if (!eventType || dataLines.length === 0) return null;
   try {
     return { eventType, data: JSON.parse(dataLines.join('\n')) };
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -67,7 +67,7 @@ export async function agentChatStream(messages, options = {}) {
     try {
       const data = await res.json();
       message = data.error || message;
-    } catch (e) {}
+    } catch {}
     throw new Error(message);
   }
 

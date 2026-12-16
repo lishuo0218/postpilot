@@ -41,7 +41,7 @@ function connect() {
   manuallyClosed = false;
   try {
     ws = new WebSocket(wsUrl());
-  } catch (err) {
+  } catch {
     scheduleReconnect();
     return;
   }
@@ -54,7 +54,7 @@ function connect() {
     let msg;
     try {
       msg = JSON.parse(event.data);
-    } catch (e) {
+    } catch {
       return;
     }
     if (!msg || !msg.type) return;
@@ -63,7 +63,7 @@ function connect() {
       set.forEach((fn) => {
         try {
           fn(msg.data);
-        } catch (e) {
+        } catch {
           // 单个订阅者异常不影响其他订阅者
         }
       });

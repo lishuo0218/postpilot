@@ -8,7 +8,7 @@
 /* ---------- 双栏布局 ---------- */
 .grid {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 240px minmax(0,1fr);
   gap: var(--space-6);
   align-items: start;
 }
@@ -24,12 +24,10 @@
 
 /* ---------- 个人档案卡片 ---------- */
 .profileCard {
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  box-shadow: var(--shadow);
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -55,12 +53,12 @@
   width: 40px;
   height: 40px;
   border-radius: var(--radius-full);
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   color: var(--text-on-primary);
   font-size: var(--fs-md);
   font-weight: 700;
   flex-shrink: 0;
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: var(--shadow);
 }
 
 .profileInfo {
@@ -102,12 +100,10 @@
 
 /* ---------- 分类侧边栏 ---------- */
 .categoryList {
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  box-shadow: var(--shadow);
   overflow: hidden;
 }
 
@@ -160,7 +156,7 @@
 .groupActive {
   background: var(--primary-subtle);
   color: var(--primary);
-  border-color: rgba(79, 70, 229, 0.20);
+  border-color: rgba(8, 120, 237, 0.20);
 }
 
 .groupActive svg {
@@ -194,17 +190,15 @@
 /* ---------- 笔记卡片网格 ---------- */
 .cardGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%,var(--card-min)), 1fr));
   gap: var(--space-4);
 }
 
 .card {
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  box-shadow: var(--shadow);
   padding: 16px;
   transition: all var(--transition-base);
   display: flex;
@@ -214,8 +208,8 @@
 
 .card:hover {
   border-color: var(--accent-ring);
-  box-shadow: var(--shadow-md);
-  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+  background-color: var(--soft);
 }
 
 .cardHeader {
@@ -344,7 +338,7 @@
 }
 
 .switch input:checked + .slider {
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
 }
 
 .switch input:checked + .slider::before {
@@ -352,9 +346,9 @@
 }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 768px) {
+@container (max-width: 768px) {
   .grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0,1fr);
     gap: var(--space-4);
   }
 
@@ -370,9 +364,21 @@
 
   .groupItem {
     flex-shrink: 0;
+    width: auto;
   }
 
   .cardGrid {
     grid-template-columns: 1fr;
   }
 }
+
+.toolbar { margin:15px 0 }
+.profileCard { background:var(--sky); box-shadow:none; border:0 }
+.avatar { background:var(--paper); color:var(--blue) }
+.card { gap:14px; padding:20px }
+.cardTitle { overflow-wrap:anywhere }
+.cardContent { font-size:14px; color:var(--muted); line-height:1.75 }
+.cardActions { opacity:1; flex:none }
+.groupItem { text-align:left; justify-content:start }
+.sidebar,.main,.categoryList { min-width:0 }
+@container(max-width:768px) { .groupItem { width:auto } .groupList { flex-wrap:wrap } }

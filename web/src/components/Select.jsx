@@ -334,18 +334,3 @@ export function Select({
     </div>
   );
 }
-
-/**
- * 从简单的 {value, label} 数组或字符串数组构建 options
- * 便捷工具函数
- * @param {Array} items
- * @returns {Array} options
- */
-export function buildOptions(items) {
-  return items.map((item) => {
-    if (typeof item === 'string' || typeof item === 'number') {
-      return { value: item, label: String(item) };
-    }
-    return item;
-  });
-}

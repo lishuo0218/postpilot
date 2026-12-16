@@ -1,3 +1,6 @@
+import { Segments } from '../components/Segments'
+import { useWorkspace } from '../lib/workspace'
+import { escapeHtml } from '../lib/utils'
 /**
  * 知识库页面
  *
@@ -18,7 +21,7 @@ import { Badge } from '../components/Badge';
 import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input, Textarea, Select } from '../components/FormField';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchProfile,
   saveProfile,
@@ -34,6 +37,7 @@ import styles from './Knowledge.module.css';
 const CATEGORIES = ['全部', '个人身份', '收件人关系', '写作偏好', '常用语', '其他'];
 
 export default function KnowledgePage() {
+  const [source, setSource] = useState('all')
   const toast = useToast();
 
   /* ---------- 个人档案 ---------- */
@@ -98,7 +102,7 @@ export default function KnowledgePage() {
         counts[cat] = (c.byCategory && c.byCategory[cat]) || 0;
       }
       setCategoryCounts(counts);
-    } catch (err) {
+    } catch {
       // 计数失败静默处理，不影响主流程
     }
   }, []);
@@ -212,13 +216,14 @@ export default function KnowledgePage() {
   };
 
   /* ---------- 渲染 ---------- */
-  const hasFilter = searchKeyword || activeCategory !== '全部';
+  const visible = notes.filter(n => source === 'all' || (source === 'auto') === (n.source === 'auto'))
+  const hasFilter = source !== 'all' || searchKeyword || activeCategory !== '全部';
 
   return (
     <div className={styles.page}>
       <PageHeader
         title="知识库"
-        description="管理个人档案与写作笔记，辅助邮件撰写"
+        description="管理 AI 写信时参考的个人档案、偏好和笔记"
         actions={
           <Button variant="primary" size="sm" icon="plus" onClick={openNewNote}>
             新建笔记
@@ -309,6 +314,8 @@ export default function KnowledgePage() {
 
         {/* ============ 右栏：笔记列表 ============ */}
         <main className={styles.main}>
+          <Segments label="笔记来源" value={source} onChange={setSource}
+            options={[['all','全部笔记'],['manual','手动记录'],['auto','自动学习']]}/>
           <div className={styles.toolbar}>
             <SearchInput
               value={searchKeyword}
@@ -321,7 +328,7 @@ export default function KnowledgePage() {
             <div className={styles.loadingState}>
               <Spinner />
             </div>
-          ) : notes.length === 0 ? (
+          ) : visible.length === 0 ? (
             <EmptyState
               icon="knowledge"
               title={hasFilter ? '未找到匹配的笔记' : '暂无笔记'}
@@ -338,7 +345,7 @@ export default function KnowledgePage() {
             />
           ) : (
             <div className={styles.cardGrid}>
-              {notes.map((note) => (
+              {visible.map((note) => (
                 <NoteCard
                   key={note.id}
                   note={note}
@@ -562,6 +569,7 @@ export default function KnowledgePage() {
 /* ---------- 笔记卡片 ---------- */
 
 function NoteCard({ note, onEdit, onDelete }) {
+  const { compose } = useWorkspace()
   // 内容预览截断：前 100 字
   const preview = (note.content || '').slice(0, 100);
   const isAuto = note.source === 'auto';
@@ -571,6 +579,9 @@ function NoteCard({ note, onEdit, onDelete }) {
       <div className={styles.cardHeader}>
         <div className={styles.cardTitle}>{note.title}</div>
         <div className={styles.cardActions}>
+          <button className={styles.cardActionBtn} title="引用到新邮件" onClick={() => compose({
+            subject: note.title, body: escapeHtml(note.content).replaceAll('\n','<br>'), plain: true, plainText: note.content
+          })}><Icon name="compose" size={15}/></button>
           <button
             type="button"
             className={styles.cardActionBtn}

@@ -198,8 +198,8 @@ function CodeBlock({ children }) {
  * - pre 覆盖为带复制按钮的代码块；链接新窗口打开
  */
 const markdownComponents = {
-  pre: ({ node, ...props }) => <CodeBlock {...props} />,
-  a: ({ node, ...props }) => (
+  pre: ({ node: _node, ...props }) => <CodeBlock {...props} />,
+  a: ({ node: _node, ...props }) => (
     <a {...props} target="_blank" rel="noopener noreferrer" />
   ),
 };
@@ -346,7 +346,7 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
   const [useKnowledge, setUseKnowledge] = useState(() => {
     try {
       return localStorage.getItem('ai_use_knowledge') !== '0';
-    } catch (e) {
+    } catch {
       return true;
     }
   });
@@ -356,7 +356,7 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
       const next = !prev;
       try {
         localStorage.setItem('ai_use_knowledge', next ? '1' : '0');
-      } catch (e) {}
+      } catch {}
       return next;
     });
   };
@@ -458,7 +458,6 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
 
     setMessages((prev) => [...prev, userMessage, aiPlaceholder]);
     setInput('');
-    const sentFiles = pendingFiles;
     setPendingFiles([]);
     setStreaming(true);
 

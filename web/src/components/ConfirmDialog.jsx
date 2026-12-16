@@ -37,7 +37,7 @@ export function ConfirmDialog({
       setLoading(true);
       await onConfirm?.();
       onClose();
-    } catch (err) {
+    } catch {
       // 错误由调用方处理（通常已 toast），这里只关闭 loading
     } finally {
       setLoading(false);
@@ -52,7 +52,7 @@ export function ConfirmDialog({
             <Icon name="alertTriangle" size={24} />
           </div>
         )}
-        {message && <p className={styles.message}>{message}</p>}
+        {message && <div className={styles.message}>{message}</div>}
       </div>
       <div className={styles.footer}>
         <Button variant="ghost" onClick={onClose} disabled={loading}>

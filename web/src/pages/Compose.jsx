@@ -1,33 +1,21 @@
-/**
- * 写邮件页面
- *
- * 双栏布局：左主（编辑区）+ 右辅（模板/附件/发送）
- * - 左栏：发件人、收件人(to/cc/bcc)、主题、HtmlEditor 正文
- * - 右栏：模板选择、附件管理、AI 助手入口、发送方式
- * - 预览：统一放在页头（整封预览 / 正文预览）；右栏仅在选中模板后提供「预览模板」
- * - AI 写作助手：视口右侧全高侧栏（与左侧导航对称，仅 /compose 提供）；通过 portal 渲染到 AppShell 插槽；
- *   收起时完全隐藏，通过右栏入口卡片/页头按钮重新打开；移动端降级为抽屉式浮层
- * - 发送方式：主按钮"发送邮件" + 可切换"定时发送"
- *
- * 移动端自动堆叠为单列。
- */
-
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { PageHeader } from '../components/PageHeader';
+import { useNavigate } from 'react-router-dom';
+import { Maximize2, Minimize2, Minus, Paperclip, Trash2, X, Files, Clock, Eye, WandSparkles } from 'lucide-react'
+import { useWorkspace } from '../lib/workspace'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { escapeHtml } from '../lib/utils'
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
-import { Spinner } from '../components/Spinner';
+
 import { SmtpSelect } from '../components/SmtpSelect';
 import { RecipientChips } from '../components/RecipientChips';
-import { HtmlEditor } from '../components/HtmlEditor';
+import { HtmlEditor } from '../components/LazyEditor';
 import { TemplateSelect } from '../components/TemplateSelect';
 import { AttachmentList } from '../components/AttachmentList';
 import { ContactPicker } from '../components/ContactPicker';
 import { AiAssistant } from '../components/AiAssistant';
 import { PreviewModal } from '../components/PreviewModal';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import {
   fetchSmtpConfigs,
   fetchTemplates,
@@ -48,9 +36,16 @@ const AI_RAIL_WIDTH_KEY = 'compose_ai_rail_width';
 // 文本类附件扩展名（内容可提取为纯文本，供 AI 上下文使用）
 const ATTACHMENT_TEXT_EXT = /\.(txt|csv|md|log|json)$/i;
 
-export default function ComposePage() {
+export default function ComposePage({ draft, full, onSave, onClose, onMinimize }) {
+  const { removeDraft } = useWorkspace()
+  const [expanded, expand] = useState(full)
+  const [tool, setTool] = useState(draft.template ? 'template' : '')
+  const [confirm, setConfirm] = useState('')
+  const [missing, setMissing] = useState(draft.files?.length ? [] : draft.fileNames || [])
+  const [plain, setPlain] = useState(draft.plain ?? !draft.body)
+  const [plainText, setPlainText] = useState(draft.plainText || '')
   const navigate = useNavigate();
-  const location = useLocation();
+
   const toast = useToast();
 
   /* ---------- 数据加载 ---------- */
@@ -60,34 +55,34 @@ export default function ComposePage() {
   const [templatesLoading, setTemplatesLoading] = useState(true);
 
   /* ---------- 表单状态 ---------- */
-  const [smtpValue, setSmtpValue] = useState('');
-  const [toChips, setToChips] = useState([]);
-  const [ccChips, setCcChips] = useState([]);
-  const [bccChips, setBccChips] = useState([]);
-  const [showCc, setShowCc] = useState(false);
-  const [showBcc, setShowBcc] = useState(false);
-  const [subject, setSubject] = useState('');
-  const [body, setBody] = useState('');
+  const [smtpValue, setSmtpValue] = useState(draft.smtpConfigId || '');
+  const [toChips, setToChips] = useState(draft.to || []);
+  const [ccChips, setCcChips] = useState(draft.cc || []);
+  const [bccChips, setBccChips] = useState(draft.bcc || []);
+  const [showCc, setShowCc] = useState(!!draft.cc?.length);
+  const [showBcc, setShowBcc] = useState(!!draft.bcc?.length);
+  const [subject, setSubject] = useState(draft.subject || '');
+  const [body, setBody] = useState(draft.body || '')
+  const [quote, setQuote] = useState(draft.quote || '')
+  const outgoing = body + (quote ? '<br><br>' + quote : '')
 
   /* ---------- 模板 ---------- */
-  const [templateValue, setTemplateValue] = useState('');
-  const [selectedTemplate, setSelectedTemplate] = useState(null);
-  const [filledVariables, setFilledVariables] = useState({});
+  const [templateValue, setTemplateValue] = useState(draft.template?.id || '');
+  const [selectedTemplate, setSelectedTemplate] = useState(draft.template || null);
+  const [filledVariables, setFilledVariables] = useState(draft.variables || {});
 
   /* ---------- 附件 ---------- */
-  const [attachments, setAttachments] = useState([]);
+  const [attachments, setAttachments] = useState(draft.files || []);
   // 文本类附件的内容提取缓存（key: name:size:lastModified → 提取文本），供 AI 上下文使用
   const [attachmentTexts, setAttachmentTexts] = useState({});
 
   /* ---------- 发送 ---------- */
   const [sending, setSending] = useState(false);
-  const [scheduleMode, setScheduleMode] = useState(false);
-  const [scheduledAt, setScheduledAt] = useState('');
+  const [scheduleMode, setScheduleMode] = useState(!!draft.scheduleMode);
+  const [scheduledAt, setScheduledAt] = useState(draft.scheduledAt || '');
 
   /* ---------- 弹窗 ---------- */
-  const [aiOpen, setAiOpen] = useState(false);
-  // AppShell 的 #compose-ai-rail 插槽节点（compose 挂载后下一帧才会出现，需等待就绪再 portal）
-  const [aiRailReady, setAiRailReady] = useState(false);
+  const [aiOpen, setAiOpen] = useState(!!draft.ai);
   // AI 侧栏宽度：可拖拽调整（320~560px），记忆到 localStorage，双击拖拽条恢复默认
   const [aiRailWidth, setAiRailWidth] = useState(() => {
     const stored = Number(localStorage.getItem('compose_ai_rail_width'));
@@ -134,26 +129,11 @@ export default function ComposePage() {
     };
   }, [toast]);
 
-  /* ---------- AI 侧栏插槽就绪检测 ---------- */
+  const scrollRef = useRef(null)
   useEffect(() => {
-    const rail = document.getElementById('compose-ai-rail');
-    if (rail) {
-      setAiRailReady(rail);
-    } else {
-      // 插槽尚未渲染（如首次进入 /compose），轮询等待
-      let tries = 0;
-      const timer = setInterval(() => {
-        const el = document.getElementById('compose-ai-rail');
-        if (el) {
-          setAiRailReady(el);
-          clearInterval(timer);
-        } else if (++tries > 40) {
-          clearInterval(timer);
-        }
-      }, 50);
-      return () => clearInterval(timer);
-    }
-  }, []);
+    if (tool === 'template') scrollRef.current.scrollTop = 0
+    else if (tool === 'files' || scheduleMode) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+  }, [tool, scheduleMode])
 
   /* ---------- AI 侧栏宽度：持久化 ---------- */
   useEffect(() => {
@@ -189,27 +169,22 @@ export default function ComposePage() {
     setAiRailWidth(AI_RAIL_DEFAULT);
   }, []);
 
-  /* ---------- 回复草稿预填（从收件箱跳转过来时） ---------- */
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem('replyDraft');
-      if (!raw) return;
-      const draft = JSON.parse(raw);
-      sessionStorage.removeItem('replyDraft');
-
-      if (Array.isArray(draft.to)) setToChips(draft.to);
-      if (Array.isArray(draft.cc) && draft.cc.length > 0) {
-        setCcChips(draft.cc);
-        setShowCc(true);
-      }
-      if (draft.subject) setSubject(draft.subject);
-      if (draft.body) setBody(draft.body);
-      if (draft.smtpConfigId) setSmtpValue(draft.smtpConfigId);
-    } catch (e) {
-      // 忽略解析失败
+  function store(close) {
+    if (sending) return
+    if (toChips.length || ccChips.length || bccChips.length || body || subject || selectedTemplate || attachments.length || missing.length) {
+      onSave({ id: draft.id, to: toChips, cc: ccChips, bcc: bccChips, body, quote, subject, plain, plainText,
+        smtpConfigId: smtpValue, template: selectedTemplate, variables: filledVariables,
+        files: attachments, fileNames: [...missing, ...attachments.map(f => f.name)], scheduledAt, scheduleMode })
+      if (close) toast.info('草稿已保存在当前标签页')
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    else if (close) removeDraft(draft.id)
+    if (close) onClose()
+    else onMinimize()
+  }
+  function manage(path) {
+    store(false)
+    navigate(path)
+  }
 
   /* ---------- 联系人选择器：分组加载 ---------- */
   useEffect(() => {
@@ -238,7 +213,7 @@ export default function ComposePage() {
           contacts = await fetchAllContacts(pickerGroupId || undefined);
         }
         if (!cancelled) setPickerContacts(contacts || []);
-      } catch (err) {
+      } catch {
         if (!cancelled) setPickerContacts([]);
       } finally {
         if (!cancelled) setPickerLoading(false);
@@ -312,7 +287,7 @@ export default function ComposePage() {
             selectedTemplate.html_content,
             { ...filledVariables, content: body }
           );
-          setBody(finalHtml);
+          setPlain(false); setBody(finalHtml);
         }
         setSelectedTemplate(null);
         setTemplateValue('');
@@ -326,7 +301,7 @@ export default function ComposePage() {
   const handleApplyLetter = useCallback(
     (letter) => {
       if (letter.subject) setSubject(letter.subject);
-      if (letter.body) setBody(letter.body);
+      if (letter.body) { setPlain(false); setBody(letter.body) }
       if (letter.recipients && letter.recipients.length > 0) {
         const newChips = letter.recipients
           .map((email) => ({ email: String(email).trim(), name: '' }))
@@ -362,7 +337,7 @@ export default function ComposePage() {
           try {
             const text = await f.text();
             return [attachmentFileKey(f), text];
-          } catch (e) {
+          } catch {
             return [attachmentFileKey(f), null];
           }
         })
@@ -444,9 +419,9 @@ export default function ComposePage() {
     const previewHtml = selectedTemplate
       ? replaceTemplateVariables(
           selectedTemplate.html_content,
-          { ...filledVariables, content: body }
+          { ...filledVariables, content: outgoing }
         )
-      : body;
+      : outgoing;
 
     if (previewMode === 'template') {
       return {
@@ -481,7 +456,7 @@ export default function ComposePage() {
     selectedTemplate,
     filledVariables,
     subject,
-    body,
+    outgoing,
     selectedSmtp,
     toChips,
     ccChips,
@@ -495,7 +470,10 @@ export default function ComposePage() {
   }, []);
 
   /* ---------- 发送 ---------- */
-  const handleSend = useCallback(async () => {
+  function validate() {
+    if (sending) return
+    if (!selectedSmtp && smtpValue) { toast.warning('请重新选择有效的发件账号'); return }
+    if (missing.length) { toast.warning('请处理草稿中需要重新添加的附件'); return }
     if (!smtpValue) {
       toast.error('请选择发件人账号');
       return;
@@ -513,6 +491,15 @@ export default function ComposePage() {
       return;
     }
 
+    if (scheduleMode && !(new Date(scheduledAt) > new Date())) {
+      toast.error('请选择将来的发送时间')
+      return
+    }
+    return true
+  }
+
+  async function handleSend() {
+    if (!validate()) return
     // 收件人姓名映射（供后端替换 {{recipient_name}}）
     const recipientNames = {};
     [...toChips, ...ccChips, ...bccChips].forEach((c) => {
@@ -524,11 +511,11 @@ export default function ComposePage() {
     // 计算最终发送的正文 HTML：
     // - 选中模板时：把 body 嵌入模板的 {{content}} 位置（其他变量也替换）生成最终 HTML
     // - 未选模板时：直接发送 body
-    let finalBody = body;
+    let finalBody = outgoing;
     if (selectedTemplate) {
       finalBody = replaceTemplateVariables(
         selectedTemplate.html_content,
-        { ...filledVariables, content: body }
+        { ...filledVariables, content: outgoing }
       );
     }
 
@@ -552,46 +539,14 @@ export default function ComposePage() {
         await sendEmail(payload, attachments);
         toast.success('邮件发送成功');
       }
-      handleReset();
+      removeDraft(draft.id);
+      onClose();
     } catch (err) {
       toast.error(err.message || '发送失败');
     } finally {
       setSending(false);
     }
-  }, [
-    smtpValue,
-    toChips,
-    ccChips,
-    bccChips,
-    subject,
-    body,
-    selectedTemplate,
-    filledVariables,
-    scheduleMode,
-    scheduledAt,
-    attachments,
-    toast,
-  ]);
-
-  /* ---------- 重置 ---------- */
-  const handleReset = useCallback(() => {
-    setToChips([]);
-    setCcChips([]);
-    setBccChips([]);
-    setShowCc(false);
-    setShowBcc(false);
-    setSubject('');
-    setBody('');
-    setTemplateValue('');
-    setSelectedTemplate(null);
-    setFilledVariables({});
-    setAttachments([]);
-    setScheduleMode(false);
-    setScheduledAt('');
-  }, []);
-
-  /* ---------- 收件人计数 ---------- */
-  const recipientCount = toChips.length + ccChips.length + bccChips.length;
+  }
 
   /* ---------- datetime-local 最小值（当前时间） ---------- */
   const minDatetime = useMemo(() => {
@@ -601,43 +556,16 @@ export default function ComposePage() {
   }, []);
 
   return (
-    <div className={styles.page}>
-      <PageHeader
-        title="写邮件"
-        description="撰写并发送邮件，支持模板、附件与 AI 助手"
-        actions={
-          <div className={styles.headerActions}>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon="sparkles"
-              onClick={() => setAiOpen(true)}
-            >
-              AI 助手
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon="eye"
-              onClick={() => openPreview('full')}
-            >
-              整封预览
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              icon="code"
-              onClick={() => openPreview('body')}
-            >
-              正文预览
-            </Button>
-          </div>
-        }
-      />
-
-      <div className={styles.grid}>
-        {/* ============ 左栏：编辑区 ============ */}
-        <main className={styles.main}>
+    <>
+    <div className={styles.page + (expanded ? ' ' + styles.full : '')}>
+      <header className={styles.titleBar}>
+        <h2>新邮件</h2>
+        <button className="icon push" title="最小化" disabled={sending} onClick={() => store(false)}><Minus/></button>
+        <button className="icon resize" title={expanded ? '还原' : '全屏编辑'} onClick={() => expand(!expanded)}>{expanded ? <Minimize2/> : <Maximize2/>}</button>
+        <button className="icon" title="关闭并保存草稿" disabled={sending} onClick={() => store(true)}><X/></button>
+      </header>
+      <div className={styles.grid} inert={sending} ref={scrollRef}>
+        <div className={styles.main}>
           {/* 发件人 */}
           <section className={styles.fieldBlock}>
             <div className={styles.fieldLabel}>
@@ -649,7 +577,7 @@ export default function ComposePage() {
               value={smtpValue}
               onChange={setSmtpValue}
               loading={smtpLoading}
-              onManage={() => navigate('/settings')}
+              onManage={() => manage('/settings')}
             />
           </section>
 
@@ -767,6 +695,8 @@ export default function ComposePage() {
             <div className={styles.fieldLabel}>
               <Icon name="edit" size={14} />
               <span>正文</span>
+              <button className="link push" onClick={() => openPreview('body')}>正文预览</button>
+              {plain && <button className="link" onClick={() => setPlain(false)}>编辑 HTML</button>}
               {selectedTemplate && hasContentVar && (
                 <span className={styles.bodyHint}>
                   <Icon name="info" size={12} />
@@ -782,6 +712,11 @@ export default function ComposePage() {
                   请选择包含 <code>{'{{content}}'}</code> 的模板，或取消模板后直接编辑正文
                 </p>
               </div>
+            ) : plain ? (
+              <textarea className={styles.plain} value={plainText} placeholder="写下邮件正文…" onChange={e => {
+                setPlainText(e.target.value)
+                setBody(escapeHtml(e.target.value).replaceAll('\n', '<br>'))
+              }}/>
             ) : (
               <HtmlEditor
                 value={body}
@@ -791,175 +726,49 @@ export default function ComposePage() {
                     ? '输入模板 {{content}} 部分的内容（HTML）...'
                     : '输入邮件正文（HTML）...'
                 }
-                minHeight={320}
+                minHeight={210}
               />
             )}
           </section>
-        </main>
-
-        {/* ============ 右栏：辅助区 ============ */}
+        </div>
+        {quote && <div className={styles.quote}>已附上原邮件 · 可在整封预览中查看
+          <button className="link" onClick={() => setQuote('')}>移除引用</button></div>}
+        {missing.length > 0 && <div className={styles.missing}>
+          刷新后请重新添加附件：{missing.join('、')}
+          <button className="link" onClick={() => { setTool('files'); setMissing([]) }}>我知道了，管理附件</button>
+        </div>}
         <aside className={styles.side}>
-          {/* AI 写作助手入口（开关：侧栏打开时高亮） */}
-          <button
-            type="button"
-            className={`${styles.aiCard} ${aiOpen ? styles.aiCardActive : ''}`}
-            onClick={() => setAiOpen((v) => !v)}
-            aria-expanded={aiOpen}
-            aria-controls="compose-ai-panel"
-          >
-            <div className={styles.aiCardIcon}>
-              <Icon name="sparkles" size={20} />
-            </div>
-            <div className={styles.aiCardBody}>
-              <div className={styles.aiCardTitle}>AI 写作助手</div>
-              <div className={styles.aiCardDesc}>
-                {aiOpen ? '侧栏已展开，点击收起' : '在右侧展开对话框，AI 帮你起草邮件'}
-              </div>
-            </div>
-            <Icon name={aiOpen ? 'close' : 'chevronLeft'} size={16} />
-          </button>
-
-          {/* 模板 */}
-          <section className={`${styles.sideBlock} ${styles.sideBlockFloating}`}>
-            <div className={styles.sideBlockHeader}>
-              <div className={styles.sideBlockTitle}>
-                <Icon name="templates" size={15} />
-                <span>邮件模板</span>
-              </div>
-              <button
-                type="button"
-                className={styles.sideLink}
-                onClick={() => navigate('/templates')}
-              >
-                管理
-              </button>
-            </div>
-            <TemplateSelect
-              templates={templates}
-              value={templateValue}
-              onChange={handleTemplateChange}
-              filledVariables={filledVariables}
-              onVariablesChange={setFilledVariables}
-              loading={templatesLoading}
-            />
-            {selectedTemplate && (
-              <div className={styles.templateActions}>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  icon="eye"
-                  onClick={() => openPreview('template')}
-                >
-                  预览模板
-                </Button>
-              </div>
-            )}
+          <section hidden={tool !== 'template'}>
+            <div className={styles.line}>邮件模板<button className="link push" onClick={() => manage('/templates')}>管理模板</button></div>
+            <TemplateSelect templates={templates} value={templateValue} onChange={handleTemplateChange}
+              filledVariables={filledVariables} onVariablesChange={setFilledVariables} loading={templatesLoading}/>
+            {selectedTemplate && <button className="link" onClick={() => openPreview('template')}>预览模板</button>}
           </section>
-
-          {/* 附件 */}
-          <section className={styles.sideBlock}>
-            <div className={styles.sideBlockHeader}>
-              <div className={styles.sideBlockTitle}>
-                <Icon name="attach" size={15} />
-                <span>附件</span>
-              </div>
-            </div>
-            <AttachmentList files={attachments} onChange={setAttachments} />
-          </section>
-
-          {/* 发送区 */}
-          <section className={styles.sendBlock}>
-            {scheduleMode ? (
-              <div className={styles.scheduleRow}>
-                <div className={styles.scheduleInputWrap}>
-                  <Icon name="clock" size={14} />
-                  <input
-                    type="datetime-local"
-                    className={styles.scheduleInput}
-                    value={scheduledAt}
-                    min={minDatetime}
-                    onChange={(e) => setScheduledAt(e.target.value)}
-                  />
-                </div>
-                <div className={styles.sendBtnRow}>
-                  <Button
-                    variant="ghost"
-                    size="md"
-                    onClick={() => setScheduleMode(false)}
-                    disabled={sending}
-                  >
-                    取消
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="md"
-                    icon="clock"
-                    loading={sending}
-                    block
-                    onClick={handleSend}
-                  >
-                    定时发送
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className={styles.sendBtnRow}>
-                <Button
-                  variant="outline"
-                  size="md"
-                  icon="clock"
-                  onClick={() => setScheduleMode(true)}
-                  disabled={sending}
-                >
-                  定时
-                </Button>
-                <Button
-                  variant="primary"
-                  size="md"
-                  icon="send"
-                  loading={sending}
-                  block
-                  onClick={handleSend}
-                >
-                  发送邮件
-                </Button>
-              </div>
-            )}
-
-            {/* 发送状态摘要 */}
-            <div className={styles.sendSummary}>
-              {smtpLoading ? (
-                <span className={styles.summaryLoading}>
-                  <Spinner size="sm" /> 加载发件人…
-                </span>
-              ) : selectedSmtp ? (
-                <span className={styles.summaryItem}>
-                  <Icon name="user" size={12} />
-                  {selectedSmtp.sender_name || selectedSmtp.username}
-                </span>
-              ) : null}
-              {recipientCount > 0 && (
-                <span className={styles.summaryItem}>
-                  <Icon name="mail" size={12} />
-                  {recipientCount} 位收件人
-                </span>
-              )}
-              {attachments.length > 0 && (
-                <span className={styles.summaryItem}>
-                  <Icon name="attach" size={12} />
-                  {attachments.length} 个附件
-                </span>
-              )}
-            </div>
-          </section>
+          {tool === 'files' && <AttachmentList files={attachments} onChange={setAttachments}/>}
+          {scheduleMode && <div className={styles.line}>
+            定时发送<input type="datetime-local" aria-label="定时发送时间" min={minDatetime} value={scheduledAt} onChange={e => setScheduledAt(e.target.value)}/>
+            <button className="link" onClick={() => setScheduleMode(false)}>取消定时</button>
+          </div>}
         </aside>
       </div>
-
-      {/* ============ AI 写作助手：视口右侧全高侧栏 ============ */}
-      {/* 桌面端：portal 渲染到 AppShell 的 #compose-ai-rail 插槽（与左侧导航对称）；
-          宽度可拖拽调整并记忆；关闭时仅隐藏不卸载，对话记录与进行中的流式输出保留 */}
-      {aiRailReady &&
-        createPortal(
+      <footer className={styles.tools}>
+        <Button variant="primary" icon={scheduleMode ? 'clock' : 'send'} loading={sending}
+          onClick={() => { if (validate()) setConfirm('send') }}>{scheduleMode ? '定时发送' : '发送'}</Button>
+        <button className="icon" title="附件" aria-pressed={tool === 'files'} onClick={() => setTool(tool === 'files' ? '' : 'files')}><Paperclip/>{attachments.length || ''}</button>
+        <button className="icon" title="邮件模板" aria-pressed={tool === 'template' || !!selectedTemplate} onClick={() => setTool(tool === 'template' ? '' : 'template')}><Files/></button>
+        <button className="icon" title="定时发送" aria-pressed={scheduleMode} onClick={() => setScheduleMode(!scheduleMode)}><Clock/></button>
+        <button className="icon" title="整封预览" onClick={() => openPreview('full')}><Eye/></button>
+        <button className="action tinted" title="AI 写作" onClick={() => setAiOpen(v => !v)}><WandSparkles/><span>AI 写作</span></button>
+        <button className="icon push" title="丢弃草稿" disabled={sending} onClick={() => setConfirm('discard')}><Trash2/></button>
+      </footer>
+      <ConfirmDialog open={!!confirm} onClose={() => setConfirm('')}
+        title={confirm === 'discard' ? '丢弃这封邮件？' : scheduleMode ? '确认定时发送？' : '确认发送邮件？'}
+        tone={confirm === 'discard' ? 'danger' : 'primary'}
+        message={confirm === 'discard' ? '删除后无法恢复。' : [subject, [...toChips, ...ccChips, ...bccChips].map(c => c.email).join('，'), scheduleMode ? scheduledAt.replace('T', ' ') : '', attachments.length ? attachments.length + ' 个附件' : ''].filter(Boolean).join(' · ')}
+        confirmText={confirm === 'discard' ? '丢弃' : '确认发送'}
+        onConfirm={confirm === 'discard' ? () => { removeDraft(draft.id); onClose() } : handleSend}/>
+    </div>
+      {/* 保持写作助手挂载，收起后仍保留对话和流式进度。 */}
           <div
             id="compose-ai-panel"
             className={`${styles.aiRail} ${aiOpen ? '' : styles.aiRailHidden}`}
@@ -980,9 +789,7 @@ export default function ComposePage() {
               onApplyLetter={handleApplyLetter}
               context={aiContext}
             />
-          </div>,
-          aiRailReady
-        )}
+          </div>
 
       {/* ============ 联系人选择器 ============ */}
       <ContactPicker
@@ -1005,7 +812,7 @@ export default function ComposePage() {
         onClose={() => setPreviewOpen(false)}
         {...previewProps}
       />
-    </div>
+    </>
   );
 }
 

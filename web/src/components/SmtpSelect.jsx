@@ -27,11 +27,6 @@ export function SmtpSelect({ configs = [], value, onChange, loading = false, onM
     }
   }, [configs, value, onChange]);
 
-  const selected = useMemo(
-    () => configs.find((c) => String(c.id) === String(value)),
-    [configs, value]
-  );
-
   // 构建富内容选项：发件人名 + 邮箱 + 默认标记 + SSL 标记
   // 注意：此 useMemo 必须在所有条件 return 之前调用，否则会触发 React #310
   // （Rendered more hooks than during the previous render）
@@ -43,7 +38,7 @@ export function SmtpSelect({ configs = [], value, onChange, loading = false, onM
           <span className={styles.optionContent}>
             <span className={styles.optionMain}>
               <span className={styles.optionName}>
-                {c.sender_name || c.username}
+                {c.sender_name || c.name || c.username}
               </span>
               {c.is_default === 1 && (
                 <span className={styles.optionBadge}>默认</span>
@@ -102,23 +97,6 @@ export function SmtpSelect({ configs = [], value, onChange, loading = false, onM
         ariaLabel="选择发件账号"
       />
 
-      {selected && (
-        <div className={styles.meta}>
-          <span className={styles.metaName}>{selected.name || selected.host}</span>
-          <span className={styles.metaDivider}>·</span>
-          <span className={styles.metaHost}>{selected.host}:{selected.port}</span>
-          {selected.secure === 1 && (
-            <>
-              <span className={styles.metaDivider}>·</span>
-              <span className={styles.metaSecure}>
-                <Icon name="shield" size={11} />
-                SSL
-              </span>
-            </>
-          )}
-        </div>
-      )}
-
       {onManage && (
         <button
           type="button"
@@ -127,7 +105,6 @@ export function SmtpSelect({ configs = [], value, onChange, loading = false, onM
           title="管理发件人配置"
         >
           <Icon name="settings" size={13} />
-          管理
         </button>
       )}
     </div>

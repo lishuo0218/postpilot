@@ -5,26 +5,23 @@
  * （查邮件、搜索、分析、回复、转发、提醒等），并把每一步执行过程实时展示出来。
  */
 
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { PageHeader } from '../components/PageHeader';
+import { useState, useRef, useEffect, useCallback, useImperativeHandle } from 'react';
+import { useWorkspace, displayName } from '../lib/workspace'
+import { useAuth } from '../lib/useAuth'
+import { escapeHtml } from '../lib/utils'
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
-import { useToast } from '../components/Toast';
+import { useToast } from '../lib/useToast';
 import { agentChatStream } from '../lib/agentApi';
 import styles from './Assistant.module.css';
 
-const EXAMPLES = [
-  '帮我看看最新 5 封邮件，按紧急程度排序',
-  '搜索有关「会议」的邮件，并总结要点',
-  '现在有多少封未读邮件？挑一封最紧急的帮我分析',
-  '把最新一封邮件转发给李四',
-];
+const EXAMPLES = ['生成今日邮件简报', '查看未读邮件', '整理需要回复的邮件', '列出我的提醒'];
 
 function formatJson(value) {
   if (value === null || value === undefined) return '';
   try {
     return JSON.stringify(value);
-  } catch (e) {
+  } catch {
     return String(value);
   }
 }
@@ -70,7 +67,7 @@ function AskUserCard({ askUser, disabled, onAnswer }) {
   function submit(preset) {
     let answer = preset;
     if (answer === undefined) {
-      if (options.length > 0) {
+      if (options.length > 0 && !custom.trim()) {
         if (selected.size === 0) return;
         answer = Array.from(selected)
           .sort((a, b) => a - b)
@@ -158,7 +155,7 @@ function ToolSteps({ steps }) {
         <details
           key={step.id || step.name + index}
           className={styles.step}
-          defaultOpen
+
         >
           <summary className={styles.stepSummary}>
             <span className={styles.stepIndex}>{index + 1}</span>
@@ -187,7 +184,9 @@ function ToolSteps({ steps }) {
   );
 }
 
-export default function AssistantPage() {
+export default function AssistantPage({ ref, visible }) {
+  const { compose, refreshMail } = useWorkspace()
+  const { user } = useAuth()
   const toast = useToast();
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -197,10 +196,10 @@ export default function AssistantPage() {
 
   // 自动滚动到底部
   useEffect(() => {
-    if (listRef.current) {
+    if (visible && listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, visible]);
 
   // 只更新最后一条助手消息
   const updateLast = useCallback((updater) => {
@@ -215,9 +214,10 @@ export default function AssistantPage() {
   }, []);
 
   const handleSend = useCallback(
-    async (overrideText) => {
+    async (overrideText, reply) => {
       const content = (overrideText === undefined ? input : overrideText).trim();
-      if (!content || streaming) return;
+      if (streaming || abortRef.current) { toast.info('请等待当前回答完成'); return }
+      if (!content) return;
 
       setInput('');
 
@@ -229,7 +229,7 @@ export default function AssistantPage() {
       setMessages((prev) => [
         ...prev,
         userMsg,
-        { role: 'assistant', content: '', steps: [], progress: '', pending: true },
+        { role: 'assistant', content: '', steps: [], progress: '', pending: true, reply },
       ]);
       setStreaming(true);
 
@@ -237,7 +237,7 @@ export default function AssistantPage() {
       abortRef.current = controller;
 
       try {
-        await agentChatStream([...history, userMsg], {
+        const result = await agentChatStream([...history, userMsg], {
           signal: controller.signal,
           onProgress: (message) => {
             updateLast((last) => ({ ...last, progress: message }));
@@ -286,6 +286,8 @@ export default function AssistantPage() {
             }));
           },
         });
+        if (!result && !controller.signal.aborted) throw new Error('回答中断，请重试')
+        refreshMail()
       } catch (err) {
         if (err.name === 'AbortError') {
           updateLast((last) => ({ ...last, pending: false, progress: '' }));
@@ -300,15 +302,13 @@ export default function AssistantPage() {
         updateLast((last) => (last.pending ? { ...last, pending: false } : last));
       }
     },
-    [input, messages, streaming, toast, updateLast]
+    [input, messages, streaming, toast, updateLast, refreshMail]
   );
 
   const handleStop = useCallback(() => {
     if (abortRef.current) {
       abortRef.current.abort();
-      abortRef.current = null;
     }
-    setStreaming(false);
   }, []);
 
   const handleClear = useCallback(() => {
@@ -316,6 +316,9 @@ export default function AssistantPage() {
     setMessages([]);
     setInput('');
   }, [handleStop]);
+
+  useImperativeHandle(ref, () => ({ send: handleSend, clear: handleClear }))
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -326,22 +329,6 @@ export default function AssistantPage() {
 
   return (
     <div className={styles.page}>
-      <PageHeader
-        title="AI 助手"
-        description="自然语言驱动，模型会真实调用工具完成查邮件、分析、回复、转发等任务"
-        actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            icon="trash"
-            onClick={handleClear}
-            disabled={messages.length === 0 && !streaming}
-          >
-            清空对话
-          </Button>
-        }
-      />
-
       <div className={styles.chat}>
         <div className={styles.list} ref={listRef}>
           {messages.length === 0 ? (
@@ -349,9 +336,9 @@ export default function AssistantPage() {
               <div className={styles.emptyIcon}>
                 <Icon name="sparkles" size={36} strokeWidth={1.5} />
               </div>
-              <h3 className={styles.emptyTitle}>试试这样问</h3>
+              <h3 className={styles.emptyTitle}>{displayName(user)}，需要我帮你做什么？</h3>
               <p className={styles.emptyDesc}>
-                每次回答都会展示工具名、参数和结果，工具调用过程完全可见。
+                整理来信、查找邮件，或安排提醒。
               </p>
               <div className={styles.examples}>
                 {EXAMPLES.map((example) => (
@@ -393,10 +380,16 @@ export default function AssistantPage() {
 
                     {msg.content && <div className={styles.agentText}>{msg.content}</div>}
 
+                    {!msg.pending && msg.content && !msg.askUser && <button className="action tinted" onClick={() => compose({
+                      ...msg.reply,
+                      plain: true, plainText: msg.content,
+                      body: escapeHtml(msg.content).replaceAll('\n', '<br>'),
+                    })}>放入写信窗口</button>}
+
                     {!msg.pending && msg.askUser && (
                       <AskUserCard
                         askUser={msg.askUser}
-                        disabled={streaming}
+                        disabled={streaming || index !== messages.length - 1}
                         onAnswer={handleSend}
                       />
                     )}
@@ -426,7 +419,7 @@ export default function AssistantPage() {
             className={styles.input}
             value={input}
             rows={2}
-            placeholder="用一句话描述你的需求，例如：把最新一封邮件总结一下并转发给李四"
+            placeholder="问问 PostPilot…"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             disabled={streaming}

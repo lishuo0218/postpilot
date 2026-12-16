@@ -19,9 +19,7 @@
   min-width: 280px;
   max-width: 480px;
   /* 渐变玻璃主体，对齐相册弹窗质感 */
-  background: linear-gradient(180deg, var(--modal-bg-1), var(--modal-bg-2));
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--modal-border);
   border-radius: var(--radius-md);
   /* 双层深阴影 + 顶边高光（Toast 不加光晕，避免过度浮动感） */

@@ -15,12 +15,10 @@
 
 /* ============ 左栏：分组 ============ */
 .sidebar {
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  box-shadow: var(--shadow);
   overflow: hidden;
   position: sticky;
   top: var(--space-6);
@@ -90,7 +88,7 @@
 .groupActive {
   background: var(--primary-subtle);
   color: var(--primary);
-  border-color: rgba(79, 70, 229, 0.20);
+  border-color: rgba(8, 120, 237, 0.20);
 }
 
 .groupActive svg {
@@ -150,17 +148,15 @@
 /* ---------- 卡片网格 ---------- */
 .cardGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%,var(--card-min)), 1fr));
   gap: var(--space-4);
 }
 
 .card {
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 var(--inset-hi);
+  box-shadow: var(--shadow);
   padding: 16px;
   transition: all var(--transition-base);
   display: flex;
@@ -170,8 +166,8 @@
 
 .card:hover {
   border-color: var(--accent-ring);
-  box-shadow: var(--shadow-md);
-  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+  background-color: var(--soft);
 }
 
 .cardHeader {
@@ -187,12 +183,12 @@
   width: 40px;
   height: 40px;
   border-radius: var(--radius-full);
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   color: var(--text-on-primary);
   font-size: var(--fs-md);
   font-weight: 700;
   flex-shrink: 0;
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: var(--shadow);
 }
 
 .cardInfo {
@@ -327,12 +323,12 @@
   width: 56px;
   height: 56px;
   border-radius: var(--radius-full);
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   color: var(--text-on-primary);
   font-size: var(--fs-xl);
   font-weight: 700;
   flex-shrink: 0;
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: var(--shadow);
 }
 
 .profileName {
@@ -395,9 +391,7 @@
   gap: 10px;
   padding: 12px 14px;
   border-radius: var(--radius-md);
-  background: var(--glass-strong);
-  backdrop-filter: blur(12px) saturate(180%);
-  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  background: var(--paper);
   border: 1px solid var(--border-light);
 }
 
@@ -447,7 +441,7 @@
 .trendFill {
   width: 100%;
   max-width: 16px;
-  background: linear-gradient(to top, var(--primary), var(--accent-2));
+  background: var(--primary);
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   min-height: 2px;
   transition: height var(--transition-base);
@@ -497,7 +491,7 @@
 }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 768px) {
+@container (max-width: 768px) {
   .grid {
     grid-template-columns: 1fr;
     gap: var(--space-4);
@@ -526,8 +520,20 @@
   }
 }
 
-@media (max-width: 480px) {
+@container (max-width: 480px) {
   .statsGrid {
     grid-template-columns: 1fr;
   }
 }
+
+.cardGrid { display:flex; flex-direction:column; gap:0; border:1px solid var(--line); border-radius:15px; overflow:hidden }
+.card { border:0; border-radius:0; box-shadow:none; padding:15px 18px; gap:6px }
+.card+.card { border-top:1px solid var(--line) }
+.card:hover { box-shadow:none }
+.cardHeader { padding:0; min-width:0 }
+.cardInfo { min-width:0 }
+.avatar,.avatarLg { background:var(--active); color:var(--blue); box-shadow:none }
+.cardMeta,.cardNotes { margin:0 0 0 52px; padding:0; border:0 }
+.cardActionBtn { height:32px; width:32px }
+.groupEditBtn { opacity:1 }
+@container(max-width:540px) { .card { padding:13px } .cardHeader { flex-wrap:wrap; gap:9px } .cardMeta { margin:0 } .cardActionBtn { width:26px } .cardActions { gap:1px } }

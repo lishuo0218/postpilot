@@ -52,9 +52,9 @@
 }
 
 .pageBtn.active {
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
+  background: var(--primary);
   color: var(--text-on-primary);
-  box-shadow: 0 2px 6px -1px rgba(79, 70, 229, 0.45);
+  box-shadow: var(--shadow);
 }
 
 .ellipsis {

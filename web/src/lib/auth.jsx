@@ -5,10 +5,10 @@
  * 应用启动时调用 /api/auth/check 验证会话。
  */
 
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { api, login } from './api';
 
-const AuthContext = createContext(null);
+import { AuthContext } from './useAuth'
 
 /**
  * 鉴权 Provider：在应用根部调用 /api/auth/check 初始化登录状态
@@ -28,7 +28,7 @@ export function AuthProvider({ children }) {
         setUser(null);
         setIsLoggedIn(false);
       }
-    } catch (err) {
+    } catch {
       // api.js 已处理 401 重定向，这里捕获其他错误
       setUser(null);
       setIsLoggedIn(false);
@@ -54,15 +54,4 @@ export function AuthProvider({ children }) {
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-/**
- * 获取鉴权状态
- */
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error('useAuth 必须在 AuthProvider 内使用');
-  }
-  return ctx;
 }

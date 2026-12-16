@@ -6,12 +6,14 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useToast } from '../lib/useToast'
 import { Link } from 'react-router-dom';
 import { Icon } from '../components/Icon';
 import { Spinner } from '../components/Spinner';
 import styles from './FullMessage.module.css';
 
 export default function FullMessagePage() {
+  const toast = useToast()
   const [state, setState] = useState({ status: 'loading', content: '', error: '' });
 
   useEffect(() => {
@@ -54,8 +56,8 @@ export default function FullMessagePage() {
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.brand}>
-          <img src="/favicon.svg" alt="个人邮局" className={styles.logo} />
-          <span className={styles.title}>完整消息内容</span>
+          <img src="/favicon.svg" alt="" className={styles.logo} />
+          <span className={styles.title}>PostPilot</span>
         </div>
         <Link to="/" className={styles.backBtn}>
           <Icon name="home" size={14} />
@@ -67,7 +69,11 @@ export default function FullMessagePage() {
         <div className={styles.card}>
           <div className={styles.cardHeader}>
             <Icon name="mail" size={20} />
-            <span className={styles.cardTitle}>消息详情</span>
+            <h1 className={styles.cardTitle}>完整消息</h1>
+            {state.status === 'success' && <button className="link push" onClick={async () => {
+              try { await navigator.clipboard.writeText(state.content); toast.success('已复制消息') }
+              catch { toast.error('无法访问剪贴板，请手动复制') }
+            }}>复制内容</button>}
           </div>
           <div className={styles.cardBody}>
             {state.status === 'loading' && (
@@ -87,7 +93,7 @@ export default function FullMessagePage() {
             )}
           </div>
         </div>
-        <div className={styles.footer}>个人邮局 - 消息内容链接有效期为 30 分钟</div>
+        <div className={styles.footer}>PostPilot · 此消息链接的有效期为 30 分钟</div>
       </main>
     </div>
   );

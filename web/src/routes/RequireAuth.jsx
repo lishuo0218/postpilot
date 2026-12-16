@@ -3,7 +3,7 @@
  */
 
 import { useEffect } from 'react';
-import { useAuth } from '../lib/auth';
+import { useAuth } from '../lib/useAuth';
 import { Spinner } from '../components/Spinner';
 
 export function RequireAuth({ children }) {
@@ -20,10 +20,11 @@ export function RequireAuth({ children }) {
       <div style={{
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'center',
+        justifyContent: 'center', flexDirection: 'column', gap: 14,
         minHeight: '100vh',
         background: 'var(--bg)',
       }}>
+        <img src="/favicon.svg" width="60" height="60" alt=""/><h1>PostPilot</h1>
         <Spinner size="lg" />
       </div>
     );

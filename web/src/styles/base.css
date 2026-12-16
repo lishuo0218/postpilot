@@ -1,8 +1,4 @@
-/* ============================================
-   个人邮局 - 基础样式
-   Reset + 元素默认值 + 无障碍 + 滚动条 + 动态光斑背景
-   ============================================ */
-
+/* PostPilot */
 /* ---------- color-scheme（让原生控件跟随主题） ---------- */
 :root {
   color-scheme: light;
@@ -41,75 +37,6 @@ body {
   position: relative;
   overflow: hidden; /* 桌面端：由 mainContent 内部滚动 */
   font-feature-settings: "cv02", "cv11";
-}
-
-/* 移动端：改为页面级滚动（body 滚动） */
-@media (max-width: 1023px) {
-  body {
-    overflow-x: hidden;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-  }
-}
-
-/* ---------- 动态渐变光斑背景（参考相册） ---------- */
-body::before,
-body::after {
-  content: "";
-  position: fixed;
-  border-radius: 50%;
-  filter: blur(60px);
-  opacity: 0.45;
-  z-index: -1;
-  pointer-events: none;
-}
-body::before {
-  width: 620px;
-  height: 620px;
-  background: radial-gradient(circle, var(--blob-1), var(--blob-1-mid) 60%, transparent 72%);
-  top: -200px;
-  left: -180px;
-  animation: blobFloat1 22s ease-in-out infinite;
-}
-body::after {
-  width: 680px;
-  height: 680px;
-  background: radial-gradient(circle, var(--blob-2), var(--blob-2-mid) 55%, transparent 72%);
-  bottom: -240px;
-  right: -200px;
-  animation: blobFloat2 26s ease-in-out infinite;
-}
-/* 第三个光斑：通过 #root::before 注入 */
-#root::before {
-  content: "";
-  position: fixed;
-  width: 480px;
-  height: 480px;
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--blob-3), var(--blob-3-mid) 55%, transparent 72%);
-  filter: blur(60px);
-  opacity: 0.3;
-  z-index: -1;
-  pointer-events: none;
-  top: 40%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  animation: blobFloat3 30s ease-in-out infinite;
-}
-
-@keyframes blobFloat1 {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  33% { transform: translate(80px, 60px) scale(1.08); }
-  66% { transform: translate(-40px, 100px) scale(0.95); }
-}
-@keyframes blobFloat2 {
-  0%, 100% { transform: translate(0, 0) scale(1); }
-  33% { transform: translate(-60px, -80px) scale(1.05); }
-  66% { transform: translate(50px, -40px) scale(0.92); }
-}
-@keyframes blobFloat3 {
-  0%, 100% { transform: translate(-50%, -50%) scale(1); }
-  50% { transform: translate(-40%, -55%) scale(1.12); }
 }
 
 /* ---------- 元素默认值 ---------- */
@@ -283,9 +210,5 @@ kbd {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  body::before,
-  body::after,
-  #root::before {
-    animation: none !important;
-  }
+
 }

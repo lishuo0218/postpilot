@@ -18,7 +18,7 @@
  * @param {Function} [props.onVariablesChange] 变量值变化回调 (vars) => void
  * @param {boolean} [props.loading] 加载中
  */
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { Icon } from './Icon';
 import { Spinner } from './Spinner';
 import { HtmlPreview } from './HtmlPreview';
@@ -216,6 +216,3 @@ export function TemplateSelect({
     </div>
   );
 }
-
-// 暴露工具函数供外部使用（如应用模板到正文）
-export { extractVariables, replaceTemplateVariables };

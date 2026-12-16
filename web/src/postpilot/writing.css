@@ -1,0 +1,53 @@
+.assistant { display:flex; flex-direction:column; height:100%; background:var(--paper); min-width:0; container-type:inline-size }
+.assistant.panel { width:min(100vw,385px); flex:none; border-left:1px solid var(--line) }
+.assistant header { border-bottom:1px solid var(--line); gap:6px; padding:0 18px }
+.assistant h2 svg,.welcome>svg { color:var(--blue) }
+.dialog-scroll { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column }
+.welcome { margin:auto; text-align:center; padding:30px 20px }
+.welcome svg.lucide { width:44px; height:44px; stroke-width:1.6; margin-bottom:16px }
+.welcome p { color:var(--muted); margin:10px 0 30px; font-size:15px }
+.welcome>div { display:flex; gap:9px; justify-content:center; flex-wrap:wrap }
+.prompt,.history { width:min(calc(100% - 40px),760px); margin:0 auto }
+.prompt { margin:20px auto 28px; border-radius:17px; border:1px solid var(--line); padding:13px 15px 13px 18px; box-shadow:0 3px 20px #101b3310 }
+.prompt small { display:block; margin-bottom:8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.prompt>div { display:flex; gap:10px; align-items:center }
+.prompt input { flex:1; font-size:15px }
+.prompt .icon { border-radius:50% }
+.history { padding-bottom:10px; overflow-wrap:anywhere }
+.history section { margin-top:34px }
+.question { background:var(--tint); color:var(--ink); padding:12px 17px; border-radius:17px 17px 4px; margin:0 0 25px auto; width:fit-content; max-width:85% }
+.history .answer { padding:5px 0 17px }
+.source { border:1px solid var(--line); padding:12px; border-radius:10px; text-align:left; margin:7px 0; display:flex; justify-content:start; width:100% }
+.source svg { color:var(--blue) }
+.composer { width:min(760px,94vw); height:min(650px,90dvh); overflow:hidden }
+.composer[open],.composer form { display:flex; flex-direction:column }
+.composer.full { width:100vw; height:100dvh; max-height:none; max-width:none; border-radius:0 }
+.composer form { flex:1; min-height:0; width:100%; max-width:990px; margin:auto; padding:0 24px; overflow-y:auto }
+.composer header { background:var(--soft); gap:6px }
+.field { display:flex; align-items:center; min-height:49px; border-bottom:1px solid var(--line); gap:18px; color:var(--faint) }
+.field:focus-within { border-color:var(--blue) }
+.field span,.field input { color:var(--text); flex:1 }
+.field input { align-self:stretch }
+.composer textarea { flex:1; min-height:120px; resize:none; font-size:15px; line-height:1.8; padding:18px 0 }
+.composer footer,.file,.writer-tools,.confirmation>div { display:flex; align-items:center; gap:9px; padding:15px 0; flex-wrap:wrap }
+.composer footer { border-top:1px solid var(--line) }
+.attachment { position:absolute; inset:0; cursor:pointer; opacity:0; width:100% }
+.file { font-size:13px; overflow-wrap:anywhere; padding:4px 0 }
+.writer-tools button { background:var(--soft); font-size:13px; border-radius:8px; padding:7px 10px }
+.confirmation { position:absolute; inset:0; background:var(--paper); display:grid; place-content:center; padding:20px; overflow-wrap:anywhere }
+.confirmation p { margin-top:10px }
+.confirmation>div { justify-content:end }
+.minimized.action { right:20px; height:45px; width:min(300px,88vw); overflow:hidden; white-space:nowrap; justify-content:space-between }
+@container(max-width:500px) {
+  .assistant h1 { font-size:21px }
+  .welcome .action { font-size:13px }
+  .history .answer { font-size:14px }
+}
+@media(max-width:600px) {
+  .composer .resize { display:none }
+  dialog.composer { width:100vw; height:100dvh; max-height:none; max-width:none; border-radius:0 }
+  .composer form { padding:0 15px }
+  .composer header { padding:0 12px }
+  .composer footer { gap:3px }
+  .composer footer .action { padding:0 9px; gap:4px; font-size:13px }
+}

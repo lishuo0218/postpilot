@@ -3,8 +3,6 @@
   inset: 0;
   /* 对齐相册弹窗：遮罩更轻，模糊更小 */
   background: rgba(8, 9, 20, 0.45);
-  backdrop-filter: blur(10px) saturate(120%);
-  -webkit-backdrop-filter: blur(10px) saturate(120%);
   z-index: var(--z-modal-backdrop);
   animation: overlayIn 260ms var(--ease) both;
 }
@@ -20,9 +18,7 @@
   right: 0;
   bottom: 0;
   /* 渐变玻璃主体：横向从上到下渐变（drawer 是垂直方向，用 180deg 保留上亮下暗） */
-  background: linear-gradient(180deg, var(--modal-bg-1), var(--modal-bg-2));
-  backdrop-filter: blur(28px) saturate(180%);
-  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  background: var(--paper);
   border-left: 1px solid var(--modal-border);
   /* 双层深阴影 + 边框光晕 + 顶边高光 */
   box-shadow: var(--modal-shadow), var(--modal-glow), inset 0 1px 0 var(--inset-hi);
@@ -120,9 +116,7 @@
   border-top: 1px solid var(--border-line);
   flex-shrink: 0;
   /* footer 用更不透明的玻璃，确保按钮区可读性 */
-  background: var(--glass-strong);
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  background: var(--paper);
 }
 
 /* ---------- 响应式 ---------- */
@@ -141,3 +135,5 @@
     padding: 10px 16px;
   }
 }
+.body { container-type:inline-size }
+.footer { flex-wrap:wrap }

@@ -6,21 +6,13 @@
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   font-family: var(--font-sans);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: var(--tracking-wide);
   line-height: 1.4;
   cursor: pointer;
   transition: background var(--transition-base), border-color var(--transition-base), color var(--transition-base), transform var(--transition-base), box-shadow var(--transition-base);
   white-space: nowrap;
   user-select: none;
-}
-
-.btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-
-.btn:active:not(:disabled) {
-  transform: translateY(0);
 }
 
 .btn:disabled {
@@ -32,7 +24,7 @@
 /* ---------- 尺寸 ---------- */
 .sm {
   padding: 6px 12px;
-  font-size: var(--fs-xs);
+  font-size: 13px;
 }
 
 .md {
@@ -46,30 +38,11 @@
 }
 
 /* ---------- 变体 ---------- */
-.primary {
-  background: linear-gradient(135deg, var(--primary), var(--accent-2));
-  color: var(--text-on-primary);
-  border-color: transparent;
-  box-shadow: 0 4px 14px -3px rgba(79, 70, 229, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-
-.primary:hover:not(:disabled) {
-  box-shadow: 0 8px 22px -4px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.3);
-}
-
-.primary:active:not(:disabled) {
-  background: linear-gradient(135deg, var(--primary-active), var(--primary));
-}
-
-.danger {
-  background: linear-gradient(135deg, var(--danger), var(--danger-hover));
-  color: var(--text-inverse);
-  box-shadow: 0 4px 14px -3px rgba(225, 29, 72, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-}
-
-.danger:hover:not(:disabled) {
-  box-shadow: 0 8px 22px -4px rgba(225, 29, 72, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
+.primary { background:var(--primary); color:white }
+.primary:hover:not(:disabled) { background:var(--primary-hover) }
+.primary:active { background:var(--primary-active) }
+.danger { background:#c62c3c; color:white }
+.danger:hover:not(:disabled) { background:var(--danger-hover) }
 
 .outline {
   background: var(--btn-bg);
