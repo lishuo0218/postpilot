@@ -651,6 +651,7 @@ function EmailDetail({ email, summarize }) {
         {email.body_html ? (
           <HtmlPreview
             html={email.body_html}
+            openWebLinks
             minHeight={400}
             title="邮件正文"
           />

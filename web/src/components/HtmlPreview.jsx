@@ -13,6 +13,7 @@
  * @param {number} [props.scale=1] 缩放比例（0.5 ~ 2）
  * @param {boolean} [props.fitToWidth=false] 内容超宽时自动等比缩小适应容器宽度
  * @param {boolean} [props.highlightVars=false] 是否高亮未替换的 {{var}}
+ * @param {boolean} [props.openWebLinks=false] 阅读收件时在新标签页打开网页链接
  * @param {number|string} [props.minHeight=200] iframe 最小高度
  * @param {string} [props.className] 外层附加类名
  * @param {string} [props.title] iframe 标题
@@ -21,6 +22,36 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { buildEmailDocument } from '../lib/emailDocument';
 import styles from './HtmlPreview.module.css';
+
+// 由父页面处理用户点击，邮件本身仍不能执行脚本、打开弹窗或导航到顶层。
+function handleEmailLink(event) {
+  if (event.type === 'auxclick' && event.button !== 1) return;
+  const link = event.target.closest?.('a[href], area[href]');
+  if (!link) return;
+  event.preventDefault();
+  if (!event.isTrusted) return;
+
+  const href = link.getAttribute('href').trim();
+  if (href.startsWith('#')) {
+    const doc = link.ownerDocument;
+    let id = href.slice(1);
+    try { id = decodeURIComponent(id); } catch { /* 保留原始锚点 */ }
+    const target = doc.getElementById(id) || doc.getElementsByName(id)[0];
+    target?.scrollIntoView();
+    return;
+  }
+
+  // srcDoc 的相对路径会指向邮箱自身，不能把它当成发件人的网址。
+  let url;
+  try {
+    url = new URL(href.startsWith('//') ? 'https:' + href : href);
+  } catch {
+    return;
+  }
+  if (url.protocol === 'https:' || url.protocol === 'http:') {
+    window.open(url.href, '_blank', 'noopener,noreferrer');
+  }
+}
 
 /**
  * 测量 iframe 内容的自然宽度（不受 iframe 视口宽度影响）
@@ -123,6 +154,7 @@ export function HtmlPreview({
   scale = 1,
   fitToWidth = false,
   highlightVars = false,
+  openWebLinks = false,
   minHeight = 200,
   className = '',
   title = 'HTML 预览',
@@ -142,6 +174,26 @@ export function HtmlPreview({
     () => buildEmailDocument(html, { highlightVars }),
     [html, highlightVars]
   );
+
+  useEffect(() => {
+    const iframe = iframeRef.current;
+    if (!openWebLinks || !iframe) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const bindLinks = () => {
+      const doc = iframe.contentDocument;
+      if (doc?.URL !== 'about:srcdoc') return;
+      doc.addEventListener('click', handleEmailLink, { signal });
+      doc.addEventListener('auxclick', handleEmailLink, { signal });
+    };
+    // 正文可能在远程图片加载完成前就可点击，先绑定一次，再于 load 时兜底。
+    const frame = requestAnimationFrame(bindLinks);
+    iframe.addEventListener('load', bindLinks, { signal });
+    return () => {
+      cancelAnimationFrame(frame);
+      controller.abort();
+    };
+  }, [openWebLinks, srcDoc]);
 
   // 计算并设置 iframe 高度（fitToWidth 模式下同时计算宽度缩放）
   const syncHeight = useCallback(() => {

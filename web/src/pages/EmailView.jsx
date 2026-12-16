@@ -176,6 +176,7 @@ export default function EmailViewPage() {
           {email.body_html ? (
             <HtmlPreview
               html={email.body_html}
+              openWebLinks
               minHeight="60vh"
               fitToWidth
               className={styles.bodyFrame}
