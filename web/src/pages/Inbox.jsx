@@ -10,7 +10,6 @@ import { Icon } from '../components/Icon';
 import { Spinner } from '../components/Spinner';
 import { EmptyState } from '../components/EmptyState';
 import { Badge } from '../components/Badge';
-import { Pagination } from '../components/Pagination';
 import { Drawer } from '../components/Drawer';
 import { HtmlPreview } from '../components/HtmlPreview';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -47,7 +46,6 @@ export default function InboxPage({ starred = false }) {
   const filter = params.get('filter') === 'unread' ? 'unread' : 'all'
   const accountId = params.get('account') || ''
   const detailId = Number(params.get('id'))
-  const page = Math.max(1, parseInt(params.get('page'), 10) || 1)
   function change(key, value, reset = false) {
     const next = new URLSearchParams(params)
     if (reset) { next.delete('page'); next.delete('id') }
@@ -55,13 +53,24 @@ export default function InboxPage({ starred = false }) {
     else next.delete(key)
     setParams(next)
   }
-  const starIds = starred ? stars.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).join(',') : ''
+  const queryKey = starred
+    ? 'starred:' + stars.join(',')
+    : [filter, accountId, keyword].join('|')
 
 
-  /* ---------- 列表数据 ---------- */
+  /* ---------- 列表数据（无限滚动） ---------- */
   const [emails, setEmails] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, pageSize: PAGE_SIZE, total: 0 });
   const [loading, setLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
+  const listRef = useRef(null);
+  const sentinelRef = useRef(null);
+  const loadedPages = useRef(0);
+  const hasMoreRef = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const lastQueryKey = useRef(null);
 
 
   /* ---------- SMTP 账号（筛选用） ---------- */
@@ -97,19 +106,43 @@ export default function InboxPage({ starred = false }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   /* ---------- 加载列表 ---------- */
-  const loadEmails = useCallback(async () => {
+  const fetchPage = useCallback(async (pageNum) => {
+    if (starred) {
+      const ids = stars.slice((pageNum - 1) * PAGE_SIZE, pageNum * PAGE_SIZE)
+      if (ids.length === 0) {
+        return { emails: [], pagination: { page: pageNum, pageSize: PAGE_SIZE, total: stars.length } }
+      }
+      const data = await fetchInboxEmails({
+        page: 1, pageSize: ids.length, filter, accountId, keyword, ids,
+      })
+      return {
+        emails: data.emails || [],
+        pagination: { page: pageNum, pageSize: PAGE_SIZE, total: stars.length },
+      }
+    }
+    return fetchInboxEmails({ page: pageNum, pageSize: PAGE_SIZE, filter, accountId, keyword })
+  }, [starred, stars, filter, accountId, keyword])
+
+  const loadFirstPage = useCallback(async () => {
     const version = ++listRequest.current
+    loadedPages.current = 0
+    hasMoreRef.current = false
+    loadingMoreRef.current = false
     setLoading(true)
+    setLoadingMore(false)
+    setLoadMoreError(false)
+    setHasMore(false)
     setError(false)
     try {
-      const data = starred && !starIds ? { emails: [], pagination: {} } : await fetchInboxEmails({
-        page: starred ? 1 : page, pageSize: PAGE_SIZE, filter, accountId, keyword,
-        ids: starred ? starIds.split(',') : undefined,
-      })
+      const data = await fetchPage(1)
       if (version !== listRequest.current) return
+      const total = data.pagination?.total || 0
+      const more = data.emails.length > 0 && data.emails.length < total
+      loadedPages.current = 1
+      hasMoreRef.current = more
       setEmails(data.emails)
-      setSelected(prev => new Set(data.emails.filter(m => prev.has(m.id)).map(m => m.id)))
-      setPagination(starred ? { page, pageSize: PAGE_SIZE, total: stars.length } : data.pagination)
+      setPagination(data.pagination || { page: 1, pageSize: PAGE_SIZE, total: data.emails.length })
+      setHasMore(more)
     } catch (err) {
       if (version !== listRequest.current) return
       setError(true)
@@ -117,13 +150,110 @@ export default function InboxPage({ starred = false }) {
     } finally {
       if (version === listRequest.current) setLoading(false)
     }
-  }, [page, filter, accountId, keyword, starred, starIds, stars.length, toast])
+  }, [fetchPage, toast])
+
+  const refreshLoadedPages = useCallback(async () => {
+    const pageCount = Math.max(1, loadedPages.current)
+    const version = ++listRequest.current
+    setLoadMoreError(false)
+    try {
+      const results = await Promise.all(
+        Array.from({ length: pageCount }, (_, index) => fetchPage(index + 1))
+      )
+      if (version !== listRequest.current) return
+      const merged = []
+      const seen = new Set()
+      results.forEach((result) => {
+        ;(result.emails || []).forEach((mail) => {
+          if (!seen.has(mail.id)) {
+            seen.add(mail.id)
+            merged.push(mail)
+          }
+        })
+      })
+      const last = results[results.length - 1]
+      const nextPagination = last?.pagination || { page: pageCount, pageSize: PAGE_SIZE, total: merged.length }
+      const total = nextPagination.total || 0
+      const more = merged.length < total && (last?.emails?.length || 0) > 0
+      loadedPages.current = pageCount
+      hasMoreRef.current = more
+      setEmails(merged)
+      setPagination(nextPagination)
+      setHasMore(more)
+      setSelected(prev => new Set(merged.filter(mail => prev.has(mail.id)).map(mail => mail.id)))
+    } catch (err) {
+      if (version !== listRequest.current) return
+      toast.error(err.message || '刷新邮件失败')
+    }
+  }, [fetchPage, toast])
+
+  const loadMore = useCallback(async () => {
+    if (loading || loadingMoreRef.current || !hasMoreRef.current) return
+    const version = listRequest.current
+    const nextPage = loadedPages.current + 1
+    loadingMoreRef.current = true
+    setLoadingMore(true)
+    setLoadMoreError(false)
+    try {
+      const data = await fetchPage(nextPage)
+      if (version !== listRequest.current) return
+      if (!data.emails || data.emails.length === 0) {
+        hasMoreRef.current = false
+        setHasMore(false)
+        return
+      }
+      loadedPages.current = nextPage
+      setEmails((prev) => {
+        const seen = new Set(prev.map(mail => mail.id))
+        const appended = data.emails.filter(mail => !seen.has(mail.id))
+        return prev.concat(appended)
+      })
+      const nextPagination = data.pagination || { page: nextPage, pageSize: PAGE_SIZE, total: 0 }
+      setPagination(nextPagination)
+      const total = nextPagination.total || 0
+      const more = nextPage * PAGE_SIZE < total && data.emails.length > 0
+      hasMoreRef.current = more
+      setHasMore(more)
+    } catch (err) {
+      if (version !== listRequest.current) return
+      setLoadMoreError(true)
+      toast.error(err.message || '加载更多邮件失败')
+    } finally {
+      if (version === listRequest.current) {
+        loadingMoreRef.current = false
+        setLoadingMore(false)
+      }
+    }
+  }, [fetchPage, loading, toast])
 
   useEffect(() => {
-    loadEmails()
+    const queryChanged = lastQueryKey.current !== queryKey
+    lastQueryKey.current = queryKey
+    if (queryChanged) {
+      setSelected(new Set())
+      if (listRef.current) listRef.current.scrollTop = 0
+      loadFirstPage()
+    } else if (loadedPages.current === 0) {
+      loadFirstPage()
+    } else {
+      refreshLoadedPages()
+    }
     const request = listRequest
     return () => { request.current++ }
-  }, [loadEmails, revision])
+  }, [queryKey, revision])
+
+  /* ---------- 滚动到底部自动加载下一页 ---------- */
+  useEffect(() => {
+    if (!hasMore || loading || loadingMore || hasError || emails.length === 0) return
+    const root = listRef.current
+    const target = sentinelRef.current
+    if (!root || !target) return
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) loadMore()
+    }, { root, rootMargin: '240px 0px' })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [hasMore, loading, loadingMore, hasError, emails.length, loadMore])
 
   /* ---------- 加载账号列表 ---------- */
   useEffect(() => {
@@ -131,11 +261,6 @@ export default function InboxPage({ starred = false }) {
       .then((configs) => setAccounts(configs.filter((c) => c.imap_host)))
       .catch(() => {});
   }, []);
-
-  /* ---------- 筛选变更时重置页码 ---------- */
-  useEffect(() => {
-    setSelected(new Set());
-  }, [filter, accountId, keyword, page, starIds]);
 
   /* ---------- 选中操作 ---------- */
   const toggleSelect = (id) => {
@@ -157,6 +282,14 @@ export default function InboxPage({ starred = false }) {
   const allSelected = emails.length > 0 && selected.size === emails.length;
   const someSelected = selected.size > 0;
 
+  /* ---------- 打开邮件（未读先乐观更新列表，避免等待 IMAP 同步） ---------- */
+  function openEmail(mail) {
+    if (!mail.is_read) {
+      setEmails(prev => prev.map(m => m.id === mail.id ? { ...m, is_read: 1 } : m))
+    }
+    change('id', mail.id)
+  }
+
   /* ---------- 邮件详情 ---------- */
   useEffect(() => {
     const version = ++detailRequest.current
@@ -167,10 +300,18 @@ export default function InboxPage({ starred = false }) {
       if (version !== detailRequest.current) return
       setDetailEmail(full)
       if (!full.is_read) {
+        // 先乐观更新列表未读徽标，IMAP 同步完成后再以服务器状态为准
+        setEmails(prev => prev.map(m => m.id === full.id ? { ...m, is_read: 1 } : m))
         markEmailRead(full.id, true).then(() => {
           if (version === detailRequest.current) setDetailEmail({ ...full, is_read: 1 })
           refreshMail()
-        }).catch(() => toast.warning('未能同步已读状态'))
+        }).catch(() => {
+          if (version === detailRequest.current) {
+            setDetailEmail(prev => prev && prev.id === full.id ? { ...prev, is_read: 0 } : prev)
+            toast.warning('未能同步已读状态')
+          }
+          refreshMail()
+        })
       }
     }).catch(err => {
       if (version === detailRequest.current) toast.error(err.message)
@@ -319,7 +460,7 @@ export default function InboxPage({ starred = false }) {
   const reply = detailEmail && buildReplyDraft(detailEmail, false)
   return (
     <div className={'mailbox live-mail ' + (detailOpen ? 'reading ' : '') + (split ? 'split' : '')}>
-      <section className="mail-list">
+      <section className="mail-list" ref={listRef}>
         <header>
           <h2>{starred ? '星标邮件' : '收件箱'}</h2>
           <small>{pagination.total}</small><div className="push"/>
@@ -334,7 +475,7 @@ export default function InboxPage({ starred = false }) {
           </button>
         </header>
         <div className="list-filters">
-          <input type="checkbox" aria-label="全选当前页" checked={allSelected} onChange={toggleSelectAll}/>
+          <input type="checkbox" aria-label="全选已加载邮件" checked={allSelected} onChange={toggleSelectAll}/>
           {starred ? <small>星标仅在此浏览器保存</small> : <>
             <select aria-label="筛选账号" value={accountId} onChange={e => change('account', e.target.value, true)}>
               <option value="">全部账号</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -370,14 +511,19 @@ export default function InboxPage({ starred = false }) {
 
 
         {loading ? <div className="empty"><Spinner/></div> : hasError ?
-          <div className="empty"><button className="link" onClick={loadEmails}>加载失败，重新加载</button></div> :
-          emails.length === 0 ? <EmptyState icon="inbox" title={starred ? '此页暂无星标邮件' : keyword ? '未找到匹配的邮件' : filter === 'unread' ? '没有未读邮件' : '收件箱为空'}
-            action={page > 1 ? <Button onClick={() => change('page', page - 1, true)}>上一页</Button> : !starred && !keyword && filter === 'all' && <Button onClick={handleSync} loading={syncing}>同步邮件</Button>}/> :
+          <div className="empty"><button className="link" onClick={loadFirstPage}>加载失败，重新加载</button></div> :
+          emails.length === 0 ? <EmptyState icon="inbox" title={starred ? '暂无星标邮件' : keyword ? '未找到匹配的邮件' : filter === 'unread' ? '没有未读邮件' : '收件箱为空'}
+            action={!starred && !keyword && filter === 'all' && <Button onClick={handleSync} loading={syncing}>同步邮件</Button>}/> : <>
           <div className="rows">{emails.map(mail => <MailRow key={mail.id} mail={mail}
-            selected={detailId === mail.id} open={() => change('id', mail.id)}
-            checked={selected.has(mail.id)} onCheck={() => toggleSelect(mail.id)}/>)}</div>}
-        {pagination.total > PAGE_SIZE && <Pagination page={page} pageSize={PAGE_SIZE} total={pagination.total}
-          onChange={n => change('page', n, true)}/>}
+            selected={detailId === mail.id} open={() => openEmail(mail)}
+            checked={selected.has(mail.id)} onCheck={() => toggleSelect(mail.id)}/>)}</div>
+          <div className={styles.listFooter} ref={sentinelRef}>
+            {loadingMore ? <><Spinner size="sm"/>加载中…</> :
+              loadMoreError ? <button className="link" onClick={() => { setLoadMoreError(false); loadMore() }}>加载失败，点击重试</button> :
+              hasMore ? <span>继续向下滚动加载更多</span> :
+              <span>已加载全部 {pagination.total} 封邮件</span>}
+          </div>
+        </>}
       </section>
       {detailOpen ? <article className="reader" key={detailId}>
         <div className="reader-tools">

@@ -293,3 +293,16 @@
 .detailText { font-size:15px; line-height:1.85; white-space:pre-wrap; overflow-wrap:anywhere }
 .detailBody { border:0; padding:0; min-width:0 }
 .detailSubject { font-size:22px; display:block }
+
+
+/* ---------- 无限滚动底部状态 ---------- */
+.listFooter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 16px 0 24px;
+  color: var(--faint, var(--text-secondary));
+  font-size: 12.5px;
+}
