@@ -545,10 +545,39 @@ async function deleteSentEmailsFromServer(userId, records) {
       try {
         const lock = await client.getMailboxLock(folderName);
         try {
-          // 直接删除邮件（添加 \Deleted 标志并 expunge）
-          await client.messageDelete(uidsToDelete, { uid: true });
-          uidsToDelete.forEach(function (uid, idx) {
-            result.successIds.push(folderRecords[idx].id);
+          // 先过滤掉服务器上已不存在的 UID（部分服务端批量命令含无效 UID 时会静默不生效）
+          const existing = new Set();
+          for (let i = 0; i < uidsToDelete.length; i += 50) {
+            const batch = uidsToDelete.slice(i, i + 50);
+            const found = await client.search({ uid: batch.join(',') }, { uid: true });
+            (found || []).forEach(function (u) { existing.add(Number(u)); });
+          }
+          const toDelete = [];
+          folderRecords.forEach(function (r) {
+            if (existing.has(Number(r.uid))) toDelete.push(r.uid);
+          });
+
+          // 逐封删除：QQ 等部分服务端的 UID EXPUNGE 多 UID 列表只处理第一封
+          for (let i = 0; i < toDelete.length; i++) {
+            await client.messageDelete([toDelete[i]], { uid: true });
+          }
+
+          // 删除后回查确认，仅将服务器上确实已消失的记录标记为成功
+          const remaining = new Set();
+          if (toDelete.length > 0) {
+            for (let i = 0; i < toDelete.length; i += 50) {
+              const batch = toDelete.slice(i, i + 50);
+              const left = await client.search({ uid: batch.join(',') }, { uid: true });
+              (left || []).forEach(function (u) { remaining.add(Number(u)); });
+            }
+          }
+          folderRecords.forEach(function (r) {
+            if (!remaining.has(Number(r.uid))) {
+              result.successIds.push(r.id);
+            } else {
+              result.failedIds.push(r.id);
+              result.errors.push({ id: r.id, error: '服务器未确认删除' });
+            }
           });
         } finally {
           lock.release();

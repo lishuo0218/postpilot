@@ -197,25 +197,15 @@ async function syncOneAccount(userId, config, rangeDays) {
         return { newCount: 0, newEmailIds: [] };
       }
 
-      // 计算需要拉取的 UID 列表
-      let newUids;
-      if (rangeDays && rangeDays > 0) {
-        // 有限范围：沿用增量逻辑，只拉取 UID 大于本地最大 UID 的新邮件
-        const [existing] = await pool.query(
-          'SELECT MAX(uid) as max_uid FROM inbox_emails WHERE smtp_config_id = ?',
-          [config.id]
-        );
-        const lastUid = (existing[0] && existing[0].max_uid) ? existing[0].max_uid : 0;
-        newUids = uids.filter(function (u) { return u > lastUid; });
-      } else {
-        // 全部范围：查询本地已存的所有 UID 集合，按集合去重以补拉旧邮件
-        const [existingRows] = await pool.query(
-          'SELECT uid FROM inbox_emails WHERE smtp_config_id = ? AND uid IS NOT NULL',
-          [config.id]
-        );
-        const existingUidSet = new Set(existingRows.map(function (r) { return r.uid; }));
-        newUids = uids.filter(function (u) { return !existingUidSet.has(u); });
-      }
+      // 计算需要拉取的 UID 列表：始终与本地已存 UID 集合做差集。
+      // 不能只看 MAX(uid)：本地删除最新邮件或某次拉取失败后，MAX(uid) 会回退/断档，
+      // 导致已入库邮件被重复下载，或失败批次里的缺口 UID 被永久跳过。
+      const [existingRows] = await pool.query(
+        'SELECT uid FROM inbox_emails WHERE smtp_config_id = ? AND uid IS NOT NULL',
+        [config.id]
+      );
+      const existingUidSet = new Set(existingRows.map(function (r) { return Number(r.uid); }));
+      let newUids = uids.filter(function (u) { return !existingUidSet.has(Number(u)); });
 
       if (newUids.length === 0) {
         // 没有新邮件，但仍需同步已读状态
@@ -598,20 +588,19 @@ async function deleteEmailsFromServer(userId, emailIds) {
     throw new Error('邮件不存在');
   }
 
-  // 按账号分组
+  // 按账号分组（保留 id 与 uid 的对应关系，避免无 uid 记录导致错位）
   const byAccount = {};
   rows.forEach(function (r) {
     if (!byAccount[r.smtp_config_id]) {
       byAccount[r.smtp_config_id] = {
         config: r,
-        uids: [],
-        ids: []
+        items: []
       };
     }
-    if (r.uid) {
-      byAccount[r.smtp_config_id].uids.push(r.uid);
-    }
-    byAccount[r.smtp_config_id].ids.push(r.id);
+    byAccount[r.smtp_config_id].items.push({
+      id: r.id,
+      uid: r.uid ? Number(r.uid) : null
+    });
   });
 
   const deletedIds = [];
@@ -620,12 +609,16 @@ async function deleteEmailsFromServer(userId, emailIds) {
   for (const configId in byAccount) {
     const group = byAccount[configId];
     const config = group.config;
+    const uidItems = group.items.filter(function (it) { return it.uid; });
+    const noUidItems = group.items.filter(function (it) { return !it.uid; });
 
-    // 未配置 IMAP 或记录无 UID：只删本地
-    if (!config.imap_host || group.uids.length === 0) {
-      deletedIds.push.apply(deletedIds, group.ids);
+    // 未配置 IMAP 或无 UID 的本地记录：只删本地
+    if (!config.imap_host) {
+      deletedIds.push.apply(deletedIds, group.items.map(function (it) { return it.id; }));
       continue;
     }
+    noUidItems.forEach(function (it) { deletedIds.push(it.id); });
+    if (uidItems.length === 0) continue;
 
     // SSRF 防护：拒绝连接内网/保留地址（失败按账号记录，不阻断其他账号）
     try {
@@ -653,14 +646,59 @@ async function deleteEmailsFromServer(userId, emailIds) {
 
       const lock = await client.getMailboxLock('INBOX');
       try {
-        // messageDelete 内部会自动完成"标记 \Deleted + EXPUNGE"两步，永久删除指定邮件
-        await client.messageDelete(group.uids, { uid: true });
+        const DELETE_BATCH_SIZE = 50;
+        const idsByUid = new Map();
+        uidItems.forEach(function (it) {
+          if (!idsByUid.has(it.uid)) idsByUid.set(it.uid, []);
+          idsByUid.get(it.uid).push(it.id);
+        });
+        const allUids = Array.from(idsByUid.keys());
+        const markDeleted = function (uids) {
+          uids.forEach(function (u) {
+            const ids = idsByUid.get(u);
+            if (ids) deletedIds.push.apply(deletedIds, ids);
+          });
+        };
+
+        // 1) 先确认哪些 UID 仍真实存在于服务器。
+        //    某些服务端（如 QQ 邮箱）面对包含不存在 UID 的批量 STORE 命令会返回 OK
+        //    但整条命令静默不生效，导致本次删除全部落空。不存在的 UID 说明远端已删除，
+        //    可直接清理本地记录。
+        const existingUids = new Set();
+        for (let i = 0; i < allUids.length; i += DELETE_BATCH_SIZE) {
+          const batch = allUids.slice(i, i + DELETE_BATCH_SIZE);
+          const found = await client.search({ uid: batch.join(',') }, { uid: true });
+          (found || []).forEach(function (u) { existingUids.add(Number(u)); });
+        }
+        const alreadyGoneUids = allUids.filter(function (u) { return !existingUids.has(u); });
+        markDeleted(alreadyGoneUids);
+
+        const toDelete = allUids.filter(function (u) { return existingUids.has(u); });
+
+        // 2) 逐封标记 \Deleted + EXPUNGE，全部完成后再回查确认。
+        //    不能批量传多个 UID：实测 QQ 邮箱的 UID EXPUNGE a,b,c 只会删除第一封，
+        //    其余邮件保留 \Deleted 标记但不会被移除。
+        //    同时 imapflow 的 messageDelete 失败也可能只返回 false/true，不能凭返回值判定。
+        for (let i = 0; i < toDelete.length; i++) {
+          await client.messageDelete([toDelete[i]], { uid: true });
+        }
+
+        for (let i = 0; i < toDelete.length; i += DELETE_BATCH_SIZE) {
+          const batch = toDelete.slice(i, i + DELETE_BATCH_SIZE);
+          const remaining = await client.search({ uid: batch.join(',') }, { uid: true });
+          const remainingSet = new Set((remaining || []).map(Number));
+          const succeeded = batch.filter(function (u) { return !remainingSet.has(u); });
+          const failed = batch.filter(function (u) { return remainingSet.has(u); });
+
+          markDeleted(succeeded);
+          if (failed.length > 0) {
+            console.error('从服务器删除邮件未生效 (账号=' + config.username + ', uid=' + failed.join(',') + ')');
+            errors.push(config.username + ': ' + failed.length + ' 封邮件未能从服务器删除');
+          }
+        }
       } finally {
         lock.release();
       }
-
-      // 服务器删除成功后才允许删除本地记录；失败账号的本地记录保留以便重试
-      deletedIds.push.apply(deletedIds, group.ids);
     } catch (err) {
       // 单账号失败不阻断其他账号，与 batchSyncReadStatusToServer 行为保持一致
       console.error('从服务器删除邮件失败 (账号=' + config.username + '):', err.message);

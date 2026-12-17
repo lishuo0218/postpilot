@@ -19,10 +19,11 @@ idleEmitter.setMaxListeners(50);
 const RECONNECT_BASE_MS = 1000;       // 初始 1 秒
 const RECONNECT_MAX_MS = 5 * 60 * 1000; // 最大 5 分钟
 
-// IDLE 心跳刷新间隔（毫秒）
-// 部分邮件服务端会在 5 分钟左右超时断开 IDLE，
-// 客户端每 4 分钟主动 noop() 打断再重新进入，保持连接活跃
-const IDLE_REFRESH_MS = 4 * 60 * 1000;
+// IDLE 心跳/补偿检查间隔（毫秒）
+// 每 60 秒主动 noop() 打断 IDLE 再重新进入：一方面保持连接活跃，
+// 另一方面即使服务端漏推 EXISTS（QQ 邮箱实测偶发：新邮件已入库但不推送通知），
+// 也能在下一轮补偿检查中通过 SEARCH 及时发现并拉取，避免邮件长时间不到。
+const IDLE_REFRESH_MS = 60 * 1000;
 
 /**
  * 启动 IDLE 调度器
@@ -253,9 +254,14 @@ async function runIdleLoop(entry) {
           break;
         }
 
-        // idle() 正常返回（心跳刷新或 exists 触发），处理待拉取的新邮件；
-        // fetch 期间到达的新 exists 会再次置位 pendingFetch，
-        // 循环立即处理，避免新邮件通知被推迟到下一个心跳（最长 4 分钟）
+        // idle() 正常返回（心跳补偿或 exists 触发）后总是做一次增量检查：
+        // 不能只在 pendingFetch 时拉取，否则服务端漏发 EXISTS 时邮件要等到
+        // 下一次新邮件通知或手动同步才会入库。心跳触发的例行检查静默无新邮件日志。
+        const hadPending = pendingFetch;
+        pendingFetch = false;
+        await fetchNewEmails(entry, { quiet: !hadPending });
+
+        // fetch 期间到达的新 exists 会再次置位 pendingFetch，立即补拉
         while (pendingFetch && entry.running) {
           pendingFetch = false;
           await fetchNewEmails(entry);
@@ -307,10 +313,11 @@ async function runIdleLoop(entry) {
  * 收到 IDLE 推送后，用当前 IDLE 连接直接拉取新邮件并存储
  * 不建立新连接，避免与 IDLE 长连接冲突
  */
-async function fetchNewEmails(entry) {
+async function fetchNewEmails(entry, options) {
   if (entry.fetchInProgress) return;
   entry.fetchInProgress = true;
 
+  const quiet = !!(options && options.quiet);
   const client = entry.client;
   const config = entry.config;
   const tag = '[IDLE ' + config.username + ']';
@@ -365,11 +372,15 @@ async function fetchNewEmails(entry) {
     }
 
     if (newUids.length === 0) {
-      console.log(tag + ' 没有新邮件（本地最大UID=' + lastUid + '）');
+      if (!quiet) console.log(tag + ' 没有新邮件（本地最大UID=' + lastUid + '）');
       return;
     }
 
-    console.log(tag + ' 发现 ' + newUids.length + ' 封新邮件，开始拉取');
+    if (quiet) {
+      console.log(tag + ' 补偿检查发现 ' + newUids.length + ' 封新邮件（IDLE 未推送通知），开始拉取');
+    } else {
+      console.log(tag + ' 发现 ' + newUids.length + ' 封新邮件，开始拉取');
+    }
 
     const result = await fetchAndStoreMessages(client, entry.userId, config.id, newUids, tag, function () {
       // 拉取过程中若监听被停止或连接被替换，立即中止后续批次
