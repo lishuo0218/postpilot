@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ArrowLeft, CirclePlus, Forward, List, Mail, MailOpen, PanelRight, Settings, RefreshCw, Sparkles } from 'lucide-react'
 import { MailRow, StarButton } from '../components/MailRow'
+import { SenderAvatar } from '../components/SenderAvatar'
 import { useWorkspace } from '../lib/workspace'
 import { escapeHtml } from '../lib/utils'
 import { Button } from '../components/Button';
@@ -574,9 +575,7 @@ function EmailDetail({ email, summarize }) {
 
       <div className={styles.detailMeta}>
         <div className={styles.detailSender}>
-          <div className={styles.detailAvatar}>
-            {(email.from_name || email.from_email || '?').charAt(0).toUpperCase()}
-          </div>
+          <SenderAvatar className={styles.detailAvatar} email={email.from_email} name={email.from_name}/>
           <div>
             <div className={styles.detailFromName}>
               {email.from_name || email.from_email}

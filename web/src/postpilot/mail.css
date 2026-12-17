@@ -1,4 +1,5 @@
-.avatar { width:38px; height:38px; flex:none; border-radius:50%; display:inline-grid; place-items:center; font-size:16px; font-weight:550 }
+.avatar { width:38px; height:38px; flex:none; border-radius:50%; display:inline-grid; place-items:center; font-size:16px; font-weight:550; overflow:hidden; position:relative }
+.avatar img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:block }
 .blue { background:#dcecff; color:#256bc6 }
 .orange { background:#ffead7; color:#d97226 }
 .purple { background:#ebe4ff; color:#8054de }

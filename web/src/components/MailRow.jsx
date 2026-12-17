@@ -1,5 +1,6 @@
 import { Paperclip, Star } from 'lucide-react'
 import { mailTime, useWorkspace } from '../lib/workspace'
+import { SenderAvatar } from './SenderAvatar'
 
 export function StarButton({ id }) {
   const { stars, toggleStar } = useWorkspace()
@@ -10,12 +11,11 @@ export function StarButton({ id }) {
 
 export function MailRow({ mail, open, selected, checked, onCheck }) {
   const sender = mail.from_name || mail.from_email || '?'
-  const tone = ['blue', 'mint', 'orange', 'purple'][sender.charCodeAt(0) % 4]
   return <div className={'mail-row' + (selected || checked ? ' selected' : '')}>
     {onCheck && <input type="checkbox" checked={checked} onChange={onCheck} aria-label={'选择 ' + mail.subject}/>}
     <button className="mail-link" onClick={() => open(mail)}>
       {!mail.is_read && <span className="dot" aria-label="未读"/>}
-      <span className={'avatar ' + tone}>{sender[0].toUpperCase()}</span>
+      <SenderAvatar email={mail.from_email} name={mail.from_name}/>
       <span className="mail-text"><b>{sender}</b><span>{mail.subject || '无主题'}</span>
         <span className="snippet">{mail.account_name || mail.to_email}</span>
       </span>

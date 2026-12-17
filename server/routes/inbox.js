@@ -14,6 +14,104 @@ const router = express.Router();
 
 router.use(authMiddleware);
 
+/* ---------- 发件人头像代理（服务端抓取 + 内存缓存） ---------- */
+
+const AVATAR_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
+const AVATAR_NEGATIVE_TTL = 12 * 60 * 60 * 1000;
+const AVATAR_CACHE_MAX = 500;
+const AVATAR_TIMEOUT_MS = 5000;
+const AVATAR_MAX_BYTES = 200 * 1024;
+const avatarCache = new Map();
+
+// 仅接受常见位图格式，拒绝 SVG/HTML，避免把上游内容当作脚本执行
+function sniffAvatarType(buf) {
+  if (!buf || !buf.length) return null;
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return 'image/png';
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 6) {
+    const head = buf.slice(0, 6).toString('ascii');
+    if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif';
+  }
+  if (buf.length >= 12 && buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
+  if (buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00) return 'image/x-icon';
+  return null;
+}
+
+function setAvatarCache(key, value) {
+  if (avatarCache.has(key)) avatarCache.delete(key);
+  avatarCache.set(key, value);
+  while (avatarCache.size > AVATAR_CACHE_MAX) {
+    avatarCache.delete(avatarCache.keys().next().value);
+  }
+}
+
+async function fetchAvatarImage(url) {
+  // 上游地址固定，且禁止跟随重定向，避免被引导访问内网地址
+  const resp = await fetch(url, {
+    signal: AbortSignal.timeout(AVATAR_TIMEOUT_MS),
+    redirect: 'error',
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PostPilotAvatar/1.0)' }
+  });
+  if (!resp.ok) return null;
+  const contentType = String(resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!contentType.startsWith('image/')) return null;
+  const contentLength = Number(resp.headers.get('content-length') || 0);
+  if (contentLength > AVATAR_MAX_BYTES) return null;
+  const buffer = Buffer.from(await resp.arrayBuffer());
+  if (!buffer.length || buffer.length > AVATAR_MAX_BYTES) return null;
+  const type = sniffAvatarType(buffer);
+  if (!type) return null;
+  return { type: type, buffer: buffer };
+}
+
+// 获取发件人头像：/api/inbox/avatar?email=xxx@example.com
+router.get('/avatar', async (req, res) => {
+  try {
+    const email = String(req.query.email || '').trim().toLowerCase();
+    const at = email.lastIndexOf('@');
+    if (email.length > 254 || at <= 0 || at === email.length - 1) return res.status(404).end();
+    const local = email.slice(0, at);
+    const domain = email.slice(at + 1);
+    const domainRe = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+    if (domain.length > 253 || !domainRe.test(domain)) return res.status(404).end();
+
+    // QQ 数字邮箱直接取 QQ 头像；其余按域名取站点图标（同域共享缓存）
+    const qqNumber = /^(?:qq|foxmail|vip\.qq)\.com$/.test(domain) && /^\d{5,12}$/.test(local) ? local : null;
+    const cacheKey = qqNumber ? qqNumber + '@qq.com' : domain;
+    const cached = avatarCache.get(cacheKey);
+    if (cached && cached.expires > Date.now()) {
+      if (!cached.image) return res.status(404).end();
+      res.setHeader('Content-Type', cached.image.type);
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      return res.send(cached.image.buffer);
+    }
+
+    const urls = [];
+    if (qqNumber) urls.push('https://q1.qlogo.cn/g?b=qq&nk=' + qqNumber + '%40qq.com&s=100');
+    urls.push('https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=' + encodeURIComponent('https://' + domain) + '&size=64');
+    urls.push('https://icons.duckduckgo.com/ip3/' + domain + '.ico');
+
+    let image = null;
+    for (let i = 0; i < urls.length; i++) {
+      try {
+        image = await fetchAvatarImage(urls[i]);
+        if (image) break;
+      } catch (err) {
+        // 单个上游失败时尝试下一个
+      }
+    }
+    setAvatarCache(cacheKey, { image: image, expires: Date.now() + (image ? AVATAR_CACHE_TTL : AVATAR_NEGATIVE_TTL) });
+    if (!image) return res.status(404).end();
+    res.setHeader('Content-Type', image.type);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.send(image.buffer);
+  } catch (err) {
+    console.error('获取发件人头像失败:', err.message);
+    res.status(404).end();
+  }
+});
+
 // 获取收件箱邮件列表（分页 + 筛选）
 router.get('/emails', async (req, res) => {
   try {

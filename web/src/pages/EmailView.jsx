@@ -15,6 +15,7 @@ import { Badge } from '../components/Badge';
 import { HtmlPreview } from '../components/HtmlPreview';
 import { fetchEmailBySign } from '../lib/emailViewApi';
 import styles from './EmailView.module.css';
+import { SenderAvatar } from '../components/SenderAvatar';
 
 export default function EmailViewPage() {
   const navigate = useNavigate();
@@ -110,9 +111,7 @@ export default function EmailViewPage() {
         {/* 发件人信息 */}
         <div className={styles.meta}>
           <div className={styles.sender}>
-            <div className={styles.avatar}>
-              {(email.from_name || email.from_email || '?').charAt(0).toUpperCase()}
-            </div>
+            <SenderAvatar className={styles.avatar} email={email.from_email} name={email.from_name}/>
             <div className={styles.senderInfo}>
               <div className={styles.senderName}>
                 {email.from_name || email.from_email}
