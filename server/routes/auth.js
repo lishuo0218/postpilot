@@ -28,6 +28,42 @@ const cookieOptions = {
   path: '/'
 };
 
+// 本地会话时长：access 24h（到期由 refresh 静默续签），refresh 30 天（滑动续期）
+const ACCESS_TOKEN_EXPIRES_IN = '24h';
+const REFRESH_TOKEN_EXPIRES_IN = '30d';
+const ACCESS_COOKIE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * 签发本地 access + refresh JWT 并写入 Cookie
+ * @param {Object} res - Express 响应对象
+ * @param {Object} user - { id, username, nickname, email, role }
+ * @param {string} [sid] - OIDC OP 会话 id，用于 Back-Channel Logout 撤销
+ */
+function issueSessionCookies(res, user, sid) {
+  const payload = {
+    id: user.id,
+    username: user.username,
+    nickname: user.nickname || null,
+    email: user.email || null,
+    role: user.role || 'user',
+    sid: sid
+  };
+  const accessToken = jwt.sign(
+    Object.assign({}, payload, { type: 'access' }),
+    process.env.JWT_SECRET,
+    { expiresIn: ACCESS_TOKEN_EXPIRES_IN, issuer: 'post.lishuo.top' }
+  );
+  const refreshToken = jwt.sign(
+    Object.assign({}, payload, { type: 'refresh' }),
+    process.env.JWT_SECRET,
+    { expiresIn: REFRESH_TOKEN_EXPIRES_IN, issuer: 'post.lishuo.top' }
+  );
+  res.cookie('token', accessToken, { ...cookieOptions, maxAge: ACCESS_COOKIE_MAX_AGE_MS });
+  res.cookie('refresh_token', refreshToken, { ...cookieOptions, maxAge: REFRESH_COOKIE_MAX_AGE_MS });
+  return { accessToken: accessToken, refreshToken: refreshToken };
+}
+
 // ====== OIDC 授权码登录（认证中心统一认证，由 auth_mode 开关的 postoffice 键分流） ======
 // 与旧 SSO 链路的关键区别：code exchange + id_token 验签（RS256/JWKS）代替 /api/sso/verify，
 // 登录成功后仍签发与旧 SSO 完全一致的本地 JWT（access 24h + refresh 7d），前端/业务零改动。
@@ -297,21 +333,15 @@ router.get('/oidc/callback', async (req, res) => {
     };
     const oidcSid = claims.sid || undefined; // OP 会话 id：Back-Channel Logout 按 sid 撤销本地会话
     const ssoRole = Array.isArray(claims.roles) && claims.roles.length ? claims.roles[0] : 'user';
-    const accessToken = jwt.sign(
-      { id: ssoUser.id, username: ssoUser.username, nickname: ssoUser.nickname, email: ssoUser.email, role: ssoRole, type: 'access', sid: oidcSid },
-      process.env.JWT_SECRET,
-      { expiresIn: '24h', issuer: 'post.lishuo.top' }
-    );
     // 审计 C-1 修复：refresh 载荷补齐 role/nickname/email —— 刷新签发新 access token
     // 时不再依赖缺失字段（原实现刷新后 role=undefined，角色校验路径失效）
-    const refreshToken = jwt.sign(
-      { id: ssoUser.id, username: ssoUser.username, nickname: ssoUser.nickname, email: ssoUser.email, role: ssoRole, type: 'refresh', sid: oidcSid },
-      process.env.JWT_SECRET,
-      { expiresIn: '7d', issuer: 'post.lishuo.top' }
-    );
-
-    res.cookie('token', accessToken, { ...cookieOptions, maxAge: 24 * 60 * 60 * 1000 });
-    res.cookie('refresh_token', refreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
+    issueSessionCookies(res, {
+      id: ssoUser.id,
+      username: ssoUser.username,
+      nickname: ssoUser.nickname,
+      email: ssoUser.email,
+      role: ssoRole
+    }, oidcSid);
 
     console.log('OIDC 登录成功: ' + ssoUser.username + ' (id=' + ssoUser.id + ' role=' + ssoUser.role + ')');
     SecurityLogger.log({ userId: ssoUser.id, eventType: SecurityEvents.LOGIN_SUCCESS, req, details: { method: 'oidc', username: ssoUser.username, role: ssoUser.role } }).catch(function () {});
@@ -524,19 +554,14 @@ router.post('/refresh', async (req, res) => {
     // 审计 C-1 修复：role/nickname/email 优先取 refresh 载荷（新签发的 refresh 已补齐），
     // 存量旧 refresh（无这些字段）回退 'user'（缺省按最低权限处理，不得默认为管理员）；
     // 管理员判定以 security.js 中固定 user_id=1 为准
-    const newAccessToken = jwt.sign(
-      { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'user', type: 'access', sid: decoded.sid },
-      process.env.JWT_SECRET,
-      { expiresIn: '24h', issuer: 'post.lishuo.top' }
-    );
-    const newRefreshToken = jwt.sign(
-      { id: decoded.id, username: decoded.username, nickname: decoded.nickname || null, email: decoded.email || null, role: decoded.role || 'user', type: 'refresh', sid: decoded.sid },
-      process.env.JWT_SECRET,
-      { expiresIn: '7d', issuer: 'post.lishuo.top' }
-    );
-
-    res.cookie('token', newAccessToken, { ...cookieOptions, maxAge: 24 * 60 * 60 * 1000 });
-    res.cookie('refresh_token', newRefreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
+    // 滑动续期：每次刷新同时重签 30 天 refresh Cookie
+    issueSessionCookies(res, {
+      id: decoded.id,
+      username: decoded.username,
+      nickname: decoded.nickname || null,
+      email: decoded.email || null,
+      role: decoded.role || 'user'
+    }, decoded.sid);
 
     SecurityLogger.log({ userId: decoded.id, eventType: SecurityEvents.TOKEN_REFRESH, req, details: { username: decoded.username } }).catch(function () {});
     res.json({ message: '令牌已刷新' });
@@ -558,6 +583,7 @@ router.get('/check', async (req, res) => {
     let isLoggedIn = false;
     let user = null;
 
+    // 1) 先尝试 access token（存在且有效时直接通过）
     if (token) {
       try {
         // M-2：统一走 verifyToken（issuer 白名单），防止跨系统 token 冒充本站会话
@@ -583,44 +609,49 @@ router.get('/check', async (req, res) => {
           user = { id: decoded.id, username: decoded.username, nickname: decoded.nickname, email: decoded.email, role: decoded.role };
         }
       } catch (e) {
-        // token无效，尝试用refresh token刷新
-        const refreshToken = req.cookies.refresh_token;
-        if (refreshToken) {
-          try {
-            // M-2：refresh 验签同样走 issuer 白名单
-            const refreshVerify = verifyToken(refreshToken);
-            if (!refreshVerify.valid) throw new Error(refreshVerify.error || 'REFRESH_INVALID');
-            const refreshDecoded = refreshVerify.decoded;
-            if (refreshDecoded.type === 'refresh') {
-              // M-1：refresh 兜底签发前同样校验 sid 撤销
-              if (refreshDecoded.sid && await oidcSidRevoked(refreshDecoded.sid)) {
-                res.clearCookie('token', { path: '/' });
-                res.clearCookie('refresh_token', { path: '/' });
-                return res.json({ hasAdmin, isLoggedIn: false, user: null });
-              }
-              // 先校验认证服务用户状态
-              const status = await validateUserStatus(refreshDecoded.id, refreshDecoded.username);
-              if (!status.valid) {
-                res.clearCookie('token', { path: '/' });
-                res.clearCookie('refresh_token', { path: '/' });
-                return res.json({ hasAdmin, isLoggedIn: false, user: null });
-              }
+        // access token 过期/无效，走下方 refresh 续签
+      }
+    }
 
-              // refresh token有效，生成新的access token
-              // 审计 C-2 修复：补齐 role/nickname/email 回退与 sid —— 原实现丢 role
-              // 且未带 sid，刷出的 token 脱离 Back-Channel Logout 撤销链路
-              const newAccessToken = jwt.sign(
-                { id: refreshDecoded.id, username: refreshDecoded.username, nickname: refreshDecoded.nickname || null, email: refreshDecoded.email || null, role: refreshDecoded.role || 'user', type: 'access', sid: refreshDecoded.sid },
-                process.env.JWT_SECRET,
-                { expiresIn: '24h', issuer: 'post.lishuo.top' }
-              );
-              res.cookie('token', newAccessToken, { ...cookieOptions, maxAge: 24 * 60 * 60 * 1000 });
-              isLoggedIn = true;
-              user = { id: refreshDecoded.id, username: refreshDecoded.username, nickname: refreshDecoded.nickname, email: refreshDecoded.email, role: refreshDecoded.role };
+    // 2) access Cookie 不存在或已失效时，尝试用 refresh token 静默续签
+    //    注意：access Cookie 的 maxAge 与 JWT 同为 24h，到期后浏览器会直接丢弃
+    //    token Cookie，因此不能只在“cookie 存在但校验失败”时才尝试 refresh。
+    if (!isLoggedIn) {
+      const refreshToken = req.cookies.refresh_token;
+      if (refreshToken) {
+        try {
+          // M-2：refresh 验签同样走 issuer 白名单
+          const refreshVerify = verifyToken(refreshToken);
+          if (!refreshVerify.valid) throw new Error(refreshVerify.error || 'REFRESH_INVALID');
+          const refreshDecoded = refreshVerify.decoded;
+          if (refreshDecoded.type === 'refresh') {
+            // M-1：refresh 兜底签发前同样校验 sid 撤销
+            if (refreshDecoded.sid && await oidcSidRevoked(refreshDecoded.sid)) {
+              res.clearCookie('token', { path: '/' });
+              res.clearCookie('refresh_token', { path: '/' });
+              return res.json({ hasAdmin, isLoggedIn: false, user: null });
             }
-          } catch (e2) {
-            // refresh token也无效
+            // 先校验认证服务用户状态
+            const status = await validateUserStatus(refreshDecoded.id, refreshDecoded.username);
+            if (!status.valid) {
+              res.clearCookie('token', { path: '/' });
+              res.clearCookie('refresh_token', { path: '/' });
+              return res.json({ hasAdmin, isLoggedIn: false, user: null });
+            }
+
+            // refresh token 有效，重新签发 access + refresh（滑动续期 30 天）
+            issueSessionCookies(res, {
+              id: refreshDecoded.id,
+              username: refreshDecoded.username,
+              nickname: refreshDecoded.nickname || null,
+              email: refreshDecoded.email || null,
+              role: refreshDecoded.role || 'user'
+            }, refreshDecoded.sid);
+            isLoggedIn = true;
+            user = { id: refreshDecoded.id, username: refreshDecoded.username, nickname: refreshDecoded.nickname, email: refreshDecoded.email, role: refreshDecoded.role };
           }
+        } catch (e2) {
+          // refresh token 也无效，保持未登录状态
         }
       }
     }

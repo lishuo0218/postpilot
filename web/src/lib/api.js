@@ -50,6 +50,21 @@ function redirectToSSO() {
   window.location.href = buildSsoLoginUrl();
 }
 
+// 并发请求同时遇到 401 时只发起一次 refresh
+let refreshPromise = null;
+function tryRefreshToken() {
+  if (!refreshPromise) {
+    refreshPromise = fetch('/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => { refreshPromise = null; });
+  }
+  return refreshPromise;
+}
+
 /**
  * 发起 API 请求
  * @param {string} url - 请求地址
@@ -58,6 +73,8 @@ function redirectToSSO() {
  * @throws {Error} 带有 message 字段的错误
  */
 export async function api(url, options = {}) {
+  const retried = options._retried === true;
+  if (options._retried) delete options._retried;
   options.headers = options.headers || {};
 
   // 兼容 headers 为对象或 Headers 实例
@@ -79,6 +96,11 @@ export async function api(url, options = {}) {
   }
 
   if (res.status === 401) {
+    // access token 过期时先用 refresh token 静默续签并重试一次，避免直接跳统一认证
+    const isAuthEndpoint = typeof url === 'string' && /^\/api\/auth\/(refresh|check|logout)/.test(url);
+    if (!retried && !isAuthEndpoint && await tryRefreshToken()) {
+      return api(url, { ...options, _retried: true });
+    }
     redirectToSSO();
     // 返回一个永不 resolve 的 Promise，阻止后续逻辑执行
     return new Promise(() => {});
