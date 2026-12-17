@@ -11,8 +11,8 @@ const jwt = require('jsonwebtoken');
 
 // 受信任的 issuer 白名单（2026-09-23 审计 P-06 收紧：verify 不再接受任意 issuer）
 // - post.lishuo.top: 本系统签发
-// - lishuo.top / yvweilai.lishuo.top: 跨系统接入方（共享 POSTOFFICE_JWT_SECRET 签发）
-const TRUSTED_ISSUERS = (process.env.JWT_TRUSTED_ISSUERS || 'post.lishuo.top,lishuo.top,yvweilai.lishuo.top')
+// - lishuo.top: 跨系统接入方（共享 POSTOFFICE_JWT_SECRET 签发）
+const TRUSTED_ISSUERS = (process.env.JWT_TRUSTED_ISSUERS || 'post.lishuo.top,lishuo.top')
   .split(',').map(function (s) { return s.trim(); }).filter(Boolean);
 const SELF_ISSUER = process.env.JWT_ISSUER || 'post.lishuo.top';
 
