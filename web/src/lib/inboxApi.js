@@ -9,6 +9,15 @@ import { api } from './api';
 
 /* ---------- 邮件列表 ---------- */
 
+export function fetchMailList(options, signal) {
+  return api('/api/inbox/emails/list', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+    signal,
+  });
+}
+
 /**
  * 获取收件箱邮件列表（分页）
  * @param {Object} opts

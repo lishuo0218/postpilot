@@ -5,6 +5,7 @@ const { syncUserInbox, syncReadStatusToServer, batchSyncReadStatusToServer, dele
 const { startIdleForUser, stopIdleForUser } = require('../utils/inboxIdle');
 const { getForwardSettings, forwardInboxEmail } = require('../utils/autoForward');
 const { fetchInboxAttachmentBuffer } = require('../utils/inboxAttachment');
+const { listInbox } = require('../utils/inboxList');
 
 const router = express.Router();
 
@@ -105,6 +106,17 @@ router.get('/avatar', async (req, res) => {
   } catch (err) {
     console.error('获取发件人头像失败:', err.message);
     res.status(404).end();
+  }
+});
+
+// 星标 ID 来自当前浏览器，使用请求体以免列表过长超过 URL 限制。
+router.post('/emails/list', async (req, res) => {
+  try {
+    res.json(await listInbox(pool, req.user.id, req.body || {}));
+  } catch (err) {
+    if (err instanceof RangeError) return res.status(400).json({ error: err.message });
+    console.error('获取邮件列表失败:', err.message);
+    res.status(500).json({ error: '获取邮件列表失败' });
   }
 });
 

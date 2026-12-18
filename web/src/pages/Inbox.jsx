@@ -1,28 +1,25 @@
 import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  BookOpenText, ChevronDown, ChevronLeft, CirclePlus, Download, FileText, Forward, List, LoaderCircle,
-  Mail, MailOpen, PanelRight, RefreshCw, Reply, ReplyAll, Settings, Sparkles,
+  BookOpenText, ChevronDown, ChevronLeft, CirclePlus, Download, FileText, Forward, LoaderCircle,
+  Mail, MailOpen, Reply, ReplyAll, Sparkles,
 } from 'lucide-react'
-import { MailRow, StarButton } from '../components/MailRow'
+import { StarButton } from '../components/MailRow'
+import { InboxList } from './InboxList'
 import { SenderAvatar } from '../components/SenderAvatar'
 import { useWorkspace } from '../lib/workspace'
 import { escapeHtml } from '../lib/utils'
 import { Button } from '../components/Button';
 import { Spinner } from '../components/Spinner';
-import { EmptyState } from '../components/EmptyState';
 import { Drawer } from '../components/Drawer';
 import { HtmlPreview } from '../components/HtmlPreview';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input } from '../components/FormField';
 import { useToast } from '../lib/useToast';
 import {
-  fetchInboxEmails,
   fetchInboxEmail,
   downloadInboxAttachment,
   markEmailRead,
-  batchMarkRead,
-  deleteInboxEmails,
   syncInbox,
   fetchInboxSettings,
   saveInboxSettings,
@@ -30,59 +27,25 @@ import {
   saveForwardSettings,
   forwardEmail,
 } from '../lib/inboxApi';
-import { fetchSmtpConfigs } from '../lib/smtpApi';
 import { ingestEmailAttachment } from '../lib/knowledgeApi';
 import styles from './Inbox.module.css';
 
 const PARSEABLE_ATT_RE = /\.(pdf|docx|xlsx|md|txt|csv|json)$/i;
 
-const PAGE_SIZE = 20;
-
 export default function InboxPage({ starred = false }) {
   const toast = useToast();
   const [params, setParams] = useSearchParams()
-  const { stars, setStars, revision, refreshMail, compose, ask, setTasks } = useWorkspace()
+  const { refreshMail, compose, ask, setTasks } = useWorkspace()
   const [split, layout] = useState(() => localStorage.getItem('pilot-layout') !== 'list')
-  const [hasError, setError] = useState(false)
-  const listRequest = useRef(0)
+  const listRef = useRef(null)
   const detailRequest = useRef(0)
-  const keyword = params.get('q') || ''
-  const filter = params.get('filter') === 'unread' ? 'unread' : 'all'
-  const accountId = params.get('account') || ''
   const detailId = Number(params.get('id'))
-  function change(key, value, reset = false) {
+  function openMessage(id) {
     const next = new URLSearchParams(params)
-    if (reset) { next.delete('page'); next.delete('id') }
-    if (value) next.set(key, value)
-    else next.delete(key)
+    if (id) next.set('id', id)
+    else next.delete('id')
     setParams(next)
   }
-  const queryKey = starred
-    ? 'starred:' + stars.join(',')
-    : [filter, accountId, keyword].join('|')
-
-
-  /* ---------- 列表数据（无限滚动） ---------- */
-  const [emails, setEmails] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, pageSize: PAGE_SIZE, total: 0 });
-  const [loading, setLoading] = useState(true);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState(false);
-  const listRef = useRef(null);
-  const sentinelRef = useRef(null);
-  const loadedPages = useRef(0);
-  const hasMoreRef = useRef(false);
-  const loadingMoreRef = useRef(false);
-  const lastQueryKey = useRef(null);
-
-
-  /* ---------- SMTP 账号（筛选用） ---------- */
-  const [accounts, setAccounts] = useState([]);
-
-  /* ---------- 选中 ---------- */
-  const [selected, setSelected] = useState(new Set());
-
   /* ---------- 邮件详情 ---------- */
   const detailOpen = detailId > 0;
   const [requestedId, setRequestedId] = useState(detailId)
@@ -108,195 +71,8 @@ export default function InboxPage({ starred = false }) {
   const [forwardSaving, setForwardSaving] = useState(false);
 
   /* ---------- 手动转发 ---------- */
-  const [forwardModalOpen, setForwardModalOpen] = useState(false);
+  const [forwardId, setForwardId] = useState(null)
   const [forwardTo, setForwardTo] = useState('');
-  const [, setForwarding] = useState(false);
-
-  /* ---------- 批量删除确认 ---------- */
-  const [deleteOpen, setDeleteOpen] = useState(false);
-
-  /* ---------- 加载列表 ---------- */
-  const starredIds = starred ? stars : null
-  const fetchPage = useCallback(async (pageNum) => {
-    if (starredIds) {
-      const ids = starredIds.slice((pageNum - 1) * PAGE_SIZE, pageNum * PAGE_SIZE)
-      const pagination = { page: pageNum, pageSize: PAGE_SIZE, total: starredIds.length }
-      if (ids.length === 0) return { emails: [], pagination }
-      const data = await fetchInboxEmails({
-        page: 1, pageSize: ids.length, filter, accountId, keyword, ids,
-      })
-      return { emails: data.emails || [], pagination }
-    }
-    return fetchInboxEmails({ page: pageNum, pageSize: PAGE_SIZE, filter, accountId, keyword })
-  }, [starredIds, filter, accountId, keyword])
-
-  const loadFirstPage = useCallback(async () => {
-    const version = ++listRequest.current
-    loadedPages.current = 0
-    hasMoreRef.current = false
-    loadingMoreRef.current = false
-    setLoading(true)
-    setLoadingMore(false)
-    setLoadMoreError(false)
-    setHasMore(false)
-    setError(false)
-    try {
-      const data = await fetchPage(1)
-      if (version !== listRequest.current) return
-      const total = data.pagination?.total || 0
-      const more = data.emails.length > 0 && data.emails.length < total
-      loadedPages.current = 1
-      hasMoreRef.current = more
-      setEmails(data.emails)
-      setPagination(data.pagination || { page: 1, pageSize: PAGE_SIZE, total: data.emails.length })
-      setHasMore(more)
-    } catch (err) {
-      if (version !== listRequest.current) return
-      setError(true)
-      toast.error(err.message || '加载邮件失败')
-    } finally {
-      if (version === listRequest.current) setLoading(false)
-    }
-  }, [fetchPage, toast])
-
-  const refreshLoadedPages = useCallback(async () => {
-    const pageCount = Math.max(1, loadedPages.current)
-    const version = ++listRequest.current
-    setLoadMoreError(false)
-    try {
-      const results = await Promise.all(
-        Array.from({ length: pageCount }, (_, index) => fetchPage(index + 1))
-      )
-      if (version !== listRequest.current) return
-      const merged = []
-      const seen = new Set()
-      results.forEach((result) => {
-        ;(result.emails || []).forEach((mail) => {
-          if (!seen.has(mail.id)) {
-            seen.add(mail.id)
-            merged.push(mail)
-          }
-        })
-      })
-      const last = results[results.length - 1]
-      const nextPagination = last?.pagination || { page: pageCount, pageSize: PAGE_SIZE, total: merged.length }
-      const total = nextPagination.total || 0
-      const more = merged.length < total && (last?.emails?.length || 0) > 0
-      loadedPages.current = pageCount
-      hasMoreRef.current = more
-      setEmails(merged)
-      setPagination(nextPagination)
-      setHasMore(more)
-      setSelected(prev => new Set(merged.filter(mail => prev.has(mail.id)).map(mail => mail.id)))
-    } catch (err) {
-      if (version !== listRequest.current) return
-      toast.error(err.message || '刷新邮件失败')
-    }
-  }, [fetchPage, toast])
-
-  const loadMore = useCallback(async () => {
-    if (loading || loadingMoreRef.current || !hasMoreRef.current) return
-    const version = listRequest.current
-    const nextPage = loadedPages.current + 1
-    loadingMoreRef.current = true
-    setLoadingMore(true)
-    setLoadMoreError(false)
-    try {
-      const data = await fetchPage(nextPage)
-      if (version !== listRequest.current) return
-      if (!data.emails || data.emails.length === 0) {
-        hasMoreRef.current = false
-        setHasMore(false)
-        return
-      }
-      loadedPages.current = nextPage
-      setEmails((prev) => {
-        const seen = new Set(prev.map(mail => mail.id))
-        const appended = data.emails.filter(mail => !seen.has(mail.id))
-        return prev.concat(appended)
-      })
-      const nextPagination = data.pagination || { page: nextPage, pageSize: PAGE_SIZE, total: 0 }
-      setPagination(nextPagination)
-      const total = nextPagination.total || 0
-      const more = nextPage * PAGE_SIZE < total && data.emails.length > 0
-      hasMoreRef.current = more
-      setHasMore(more)
-    } catch (err) {
-      if (version !== listRequest.current) return
-      setLoadMoreError(true)
-      toast.error(err.message || '加载更多邮件失败')
-    } finally {
-      if (version === listRequest.current) {
-        loadingMoreRef.current = false
-        setLoadingMore(false)
-      }
-    }
-  }, [fetchPage, loading, toast])
-
-  useEffect(() => {
-    const queryChanged = lastQueryKey.current !== queryKey
-    lastQueryKey.current = queryKey
-    if (queryChanged) {
-      setSelected(new Set())
-      if (listRef.current) listRef.current.scrollTop = 0
-      loadFirstPage()
-    } else if (loadedPages.current === 0) {
-      loadFirstPage()
-    } else {
-      refreshLoadedPages()
-    }
-    const request = listRequest
-    return () => { request.current++ }
-  }, [queryKey, revision, loadFirstPage, refreshLoadedPages])
-
-  /* ---------- 滚动到底部自动加载下一页 ---------- */
-  useEffect(() => {
-    if (!hasMore || loading || loadingMore || hasError || emails.length === 0) return
-    const root = listRef.current
-    const target = sentinelRef.current
-    if (!root || !target) return
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some(entry => entry.isIntersecting)) loadMore()
-    }, { root, rootMargin: '240px 0px' })
-    observer.observe(target)
-    return () => observer.disconnect()
-  }, [hasMore, loading, loadingMore, hasError, emails.length, loadMore])
-
-  /* ---------- 加载账号列表 ---------- */
-  useEffect(() => {
-    fetchSmtpConfigs()
-      .then((configs) => setAccounts(configs.filter((c) => c.imap_host)))
-      .catch(() => {});
-  }, []);
-
-  /* ---------- 选中操作 ---------- */
-  const toggleSelect = (id) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const toggleSelectAll = () => {
-    setSelected((prev) => {
-      if (prev.size === emails.length) return new Set();
-      return new Set(emails.map((e) => e.id));
-    });
-  };
-
-  const allSelected = emails.length > 0 && selected.size === emails.length;
-  const someSelected = selected.size > 0;
-
-  /* ---------- 打开邮件（未读先乐观更新列表，避免等待 IMAP 同步） ---------- */
-  function openEmail(mail) {
-    if (!mail.is_read) {
-      setEmails(prev => prev.map(m => m.id === mail.id ? { ...m, is_read: 1 } : m))
-    }
-    change('id', mail.id)
-  }
-
   /* ---------- 邮件详情 ---------- */
   useEffect(() => {
     const version = ++detailRequest.current
@@ -305,8 +81,6 @@ export default function InboxPage({ starred = false }) {
       if (version !== detailRequest.current) return
       setDetailEmail(full)
       if (!full.is_read) {
-        // 先乐观更新列表未读徽标，IMAP 同步完成后再以服务器状态为准
-        setEmails(prev => prev.map(m => m.id === full.id ? { ...m, is_read: 1 } : m))
         markEmailRead(full.id, true).then(() => {
           if (version === detailRequest.current) setDetailEmail({ ...full, is_read: 1 })
           refreshMail()
@@ -321,6 +95,7 @@ export default function InboxPage({ starred = false }) {
     }).catch(err => {
       if (version !== detailRequest.current) return
       setDetailEmail(null)
+      refreshMail()
       toast.error(err.message)
     })
     const request = detailRequest
@@ -330,7 +105,7 @@ export default function InboxPage({ starred = false }) {
   async function toggleRead() {
     try {
       await markEmailRead(detailEmail.id, !detailEmail.is_read)
-      change('id', null)
+      openMessage(null)
       refreshMail()
     } catch (err) { toast.error(err.message) }
   }
@@ -346,38 +121,6 @@ export default function InboxPage({ starred = false }) {
       toast.error(err.message || '同步失败');
     } finally {
       setSyncing(false);
-    }
-  };
-
-  /* ---------- 批量标记 ---------- */
-  const handleBatchRead = async (isRead) => {
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    try {
-      await batchMarkRead(ids, isRead);
-      toast.success(`已${isRead ? '标记已读' : '标记未读'} ${ids.length} 封邮件`);
-      setSelected(new Set());
-      if (ids.includes(detailId)) setDetailEmail(prev => prev && ({...prev, is_read: Number(isRead)}))
-      refreshMail();
-    } catch (err) {
-      toast.error(err.message || '操作失败');
-    }
-  };
-
-  /* ---------- 批量删除 ---------- */
-  const handleBatchDelete = async () => {
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    try {
-      await deleteInboxEmails(ids);
-      toast.success(`已删除 ${ids.length} 封邮件`);
-      setDeleteOpen(false);
-      setStars(prev => prev.filter(id => !ids.includes(id)))
-      if (ids.includes(detailId)) change('id', null)
-      setSelected(new Set());
-      refreshMail();
-    } catch (err) {
-      toast.error(err.message || '删除失败');
     }
   };
 
@@ -437,116 +180,63 @@ export default function InboxPage({ starred = false }) {
     }
   };
 
-  /* ---------- 回复 / 回复全部 ---------- */
-  /* ---------- 手动转发 ---------- */
-  const openForwardModal = () => {
-    setForwardTo('');
-    setForwardModalOpen(true);
-  };
+  function openForwardModal(id) {
+    setForwardTo('')
+    setForwardId(id)
+  }
 
   const handleForward = async () => {
-    if (!detailEmail) return;
-    if (!forwardTo.trim()) {
-      toast.error('请输入转发邮箱');
-      return;
-    }
-    setForwarding(true);
     try {
-      await forwardEmail(detailEmail.id, forwardTo.trim());
-      toast.success('邮件已转发');
-      setForwardModalOpen(false);
+      if (!forwardTo.trim()) throw new Error('请输入转发邮箱')
+      await forwardEmail(forwardId, forwardTo.trim())
+      toast.success('邮件已转发')
     } catch (err) {
-      toast.error(err.message || '转发失败');
-    } finally {
-      setForwarding(false);
+      toast.error(err.message || '转发失败')
+      throw err
     }
-  };
+  }
+
+  function addTask(mail) {
+    setTasks(prev => [{ id: Date.now(), name: mail.subject || '回复邮件', mail: mail.id }, ...prev.filter(t => t.mail !== mail.id)])
+    toast.success('已加入工作台待办')
+  }
+
+  async function replyFromList(mail, all) {
+    const full = detailEmail?.id === mail.id ? detailEmail : await fetchInboxEmail(mail.id)
+    compose(buildReplyDraft(full, all))
+  }
+
+  function updateReadStatus(ids, isRead) {
+    if (ids.includes(detailId)) setDetailEmail(prev => prev && ({ ...prev, is_read: Number(isRead) }))
+  }
 
   const reply = detailEmail && buildReplyDraft(detailEmail, false)
   return (
     <div className={'mailbox live-mail ' + (detailOpen ? 'reading ' : '') + (split ? 'split' : '')}>
       <section className={`mail-list ${styles.mailList}`} id="inbox-list" ref={listRef}>
-        <header>
-          <h2>{starred ? '星标邮件' : '收件箱'}</h2>
-          <small>{pagination.total}</small><div className="push"/>
-          {!starred && <>
-            <button className="filter" aria-pressed={filter === 'unread'}
-              onClick={() => change('filter', filter === 'all' ? 'unread' : '', true)}>未读</button>
-            <button className="icon" aria-label="同步邮件" data-disabled-reason="正在同步，请稍候" disabled={syncing} onClick={handleSync}><RefreshCw/></button>
-          </>}
-          <button className="icon layout-button" aria-label={split ? '切换为单栏' : '切换为分栏'}
-            onClick={() => { localStorage.setItem('pilot-layout', split ? 'list' : 'split'); layout(!split) }}>
-            {split ? <List/> : <PanelRight/>}
-          </button>
-        </header>
-        <div className="list-filters">
-          <input type="checkbox" aria-label="全选已加载邮件" checked={allSelected} onChange={toggleSelectAll}/>
-          {starred ? <small>星标仅在此浏览器保存</small> : <>
-            <select aria-label="筛选账号" value={accountId} onChange={e => change('account', e.target.value, true)}>
-              <option value="">全部账号</option>{accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-            <button className="icon push" data-tip-detail="设置收到新邮件时的转发规则。" aria-label="自动转发" onClick={openForward}><Forward/></button>
-            <button className="icon" aria-label="同步设置" onClick={openSettings}><Settings/></button>
-          </>}
-        </div>
-        {keyword && <button className="query-chip" onClick={() => change('q', null, true)}>搜索「{keyword}」 ×</button>}
-      {someSelected && (
-        <div className={styles.batchBar}>
-          <label className={styles.selectAllLabel}>
-            <input
-              type="checkbox"
-              checked={allSelected}
-              onChange={toggleSelectAll}
-            />
-            已选 {selected.size} 项
-          </label>
-          <div className={styles.batchActions}>
-            <Button variant="outline" size="sm" icon="check" onClick={() => handleBatchRead(true)}>
-              标记已读
-            </Button>
-            <Button variant="outline" size="sm" icon="mail" onClick={() => handleBatchRead(false)}>
-              标记未读
-            </Button>
-            <Button variant="danger" size="sm" icon="trash" onClick={() => setDeleteOpen(true)}>
-              删除
-            </Button>
-          </div>
-        </div>
-      )}
-
-
-        {loading ? <div className="empty"><Spinner/></div> : hasError ?
-          <div className="empty"><button className="link" onClick={loadFirstPage}>加载失败，重新加载</button></div> :
-          emails.length === 0 ? <EmptyState icon="inbox" title={starred ? '暂无星标邮件' : keyword ? '未找到匹配的邮件' : filter === 'unread' ? '没有未读邮件' : '收件箱为空'}
-            action={!starred && !keyword && filter === 'all' && <Button onClick={handleSync} loading={syncing}>同步邮件</Button>}/> : <>
-          <div className="rows">{emails.map(mail => <MailRow key={mail.id} mail={mail}
-            selected={detailId === mail.id} open={() => openEmail(mail)}
-            checked={selected.has(mail.id)} onCheck={() => toggleSelect(mail.id)}/>)}</div>
-          <div className={styles.listFooter} ref={sentinelRef}>
-            {loadingMore ? <><Spinner size="sm"/>加载中…</> :
-              loadMoreError ? <button className="link" onClick={() => { setLoadMoreError(false); loadMore() }}>加载失败，点击重试</button> :
-              hasMore ? <span>继续向下滚动加载更多</span> :
-              <span>已加载全部 {pagination.total} 封邮件</span>}
-          </div>
-        </>}
+        <InboxList starred={starred} listRef={listRef} detailId={detailId}
+          split={split} toggleLayout={() => {
+            localStorage.setItem('pilot-layout', split ? 'list' : 'split')
+            layout(!split)
+          }}
+          onOpen={openMessage} onReply={replyFromList} onForward={openForwardModal}
+          onRead={updateReadStatus} onTask={addTask} onSettings={openSettings} onAutoForward={openForward}
+          onSync={handleSync} syncing={syncing}/>
       </section>
       {split && <ListDivider listRef={listRef}/>}
       {detailOpen ? <article className={styles.reader} key={detailId} aria-label="阅读邮件">
         <div className={styles.tools} role="group" aria-label="邮件操作">
-          <button className="icon" aria-label="返回列表" onClick={() => change('id', null)}><ChevronLeft/></button>
+          <button className="icon" aria-label="返回列表" onClick={() => openMessage(null)}><ChevronLeft/></button>
           {detailEmail && <>
             <span className={styles.rule}/>
             <StarButton id={detailId}/>
             <button className="icon" aria-label={detailEmail.is_read ? '标为未读' : '标为已读'} onClick={toggleRead}>
               {detailEmail.is_read ? <Mail/> : <MailOpen/>}</button>
-            <button className="icon" data-tip-detail="将这封邮件关联到工作台的待办列表。" aria-label="加入待办" onClick={() => {
-              setTasks(prev => [{ id: Date.now(), name: detailEmail.subject || '回复邮件', mail: detailId }, ...prev.filter(t => t.mail !== detailId)])
-              toast.success('已加入工作台待办')
-            }}><CirclePlus/></button>
+            <button className="icon" data-tip-detail="将这封邮件关联到工作台的待办列表。" aria-label="加入待办" onClick={() => addTask(detailEmail)}><CirclePlus/></button>
             <span className="push"/>
             <button className="icon" aria-label="回复" onClick={() => compose(reply)}><Reply/></button>
             <button className="icon" aria-label="回复全部" onClick={() => compose(buildReplyDraft(detailEmail, true))}><ReplyAll/></button>
-            <button className="icon" aria-label="转发" onClick={openForwardModal}><Forward/></button>
+            <button className="icon" aria-label="转发" onClick={() => openForwardModal(detailId)}><Forward/></button>
             <span className={styles.rule}/>
             <button className={styles.summary} aria-label="AI 摘要" data-tip-detail="提取这封邮件的要点和待办事项。"
               onClick={() => ask('请读取收件箱邮件 ID ' + detailId + ' 并概括主要内容、截止时间与待办。只做分析。')}>
@@ -680,8 +370,8 @@ export default function InboxPage({ starred = false }) {
 
       {/* ============ 手动转发弹窗 ============ */}
       <ConfirmDialog
-        open={forwardModalOpen}
-        onClose={() => setForwardModalOpen(false)}
+        open={!!forwardId}
+        onClose={() => setForwardId(null)}
         onConfirm={handleForward}
         title="转发邮件"
         message={
@@ -699,16 +389,6 @@ export default function InboxPage({ starred = false }) {
         confirmText="转发"
       />
 
-      {/* ============ 批量删除确认 ============ */}
-      <ConfirmDialog
-        open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
-        onConfirm={handleBatchDelete}
-        title="删除邮件"
-        message={`确定要删除选中的 ${selected.size} 封邮件吗？邮件将从服务器和本地同时删除。`}
-        confirmText="删除"
-        tone="danger"
-      />
     </div>
   );
 }
