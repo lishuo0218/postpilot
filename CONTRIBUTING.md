@@ -16,7 +16,6 @@
 git clone <your-fork-url>
 cd postoffice
 npm ci
-npm --prefix web ci
 cp .env.example .env
 ```
 
@@ -36,7 +35,7 @@ CREATE DATABASE post_office DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicod
 npm run dev
 
 # 终端二：启动 Vite 前端开发服务器（端口 5173，自动代理 /api 与 /ws）
-npm --prefix web run dev
+npm run dev:web
 ```
 
 ## 代码规范与提交前检查
@@ -53,12 +52,15 @@ npm run build  # 构建前端产物，确认无编译报错
 
 ## 目录概览
 
-- `server/app.js`：Express 服务入口（HTTP + 可选 mTLS HTTPS）
-- `server/config/`：环境变量解析（`appConfig.js`）与数据库初始化（`database.js`）
-- `server/routes/`：业务 API 路由（`auth.js`、`inbox.js`、`email.js`、`ai.js` 等）
-- `server/utils/`：IMAP/SMTP、AI Agent、知识库、SSRF 防护等核心模块
-- `server/tests/`：基于 Node 原生 `node:test` 的单元测试
-- `web/src/`：React 19 + Vite 8 前端源码
+- `apps/server/src/app.js`：Express 服务入口（HTTP + 可选 mTLS HTTPS）
+- `apps/server/src/config/`：环境变量解析（`appConfig.js`）、路径解析（`paths.js`）与数据库初始化（`database.js`）
+- `apps/server/src/middleware/`：鉴权、CSRF、限流、安全头、参数校验中间件
+- `apps/server/src/routes/`：HTTP 路由接口（`auth.js`、`inbox.js`、`email.js`、`ai.js` 等）
+- `apps/server/src/services/`：核心业务服务（AI Agent、收发信同步、知识库、企微、定时任务、WebSocket）
+- `apps/server/src/utils/`：无状态纯工具模块（加密、JWT、SSRF 防护、脱敏、密码哈希等）
+- `apps/web/src/`：React 19 + Vite 8 前端源码
+- `scripts/`：运维、迁移、证书生成与演示脚本
+- `tests/`：基于 Node 原生 `node:test` 的单元测试
 
 ## Commit 规范
 

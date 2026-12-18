@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/favicon.svg" width="112" alt="PostPilot Logo">
+  <img src="apps/web/public/favicon.svg" width="112" alt="PostPilot Logo">
 </p>
 
 <h1 align="center">PostPilot</h1>
@@ -82,7 +82,6 @@ docker compose up -d --build
 git clone https://atomgit.com/li_shuo/postoffice.git
 cd postoffice
 npm ci
-npm --prefix web ci
 cp .env.example .env
 ```
 
@@ -151,33 +150,33 @@ flowchart LR
 
 | 修改目标 | 从这里开始 |
 | --- | --- |
-| 页面路由与工作台 | [前端路由](web/src/App.jsx) · [应用布局](web/src/components/AppShell.jsx) · [工作台](web/src/pages/Home.jsx) |
-| 收件箱与新邮件通知 | [阅读界面](web/src/pages/Inbox.jsx) · [收件接口](server/routes/inbox.js) · [IMAP IDLE](server/utils/inboxIdle.js) · [邮件同步](server/utils/inboxSync.js) |
-| 助手工具与执行过程 | [助手界面](web/src/pages/Assistant.jsx) · [SSE 接口](server/routes/ai.js) · [工具定义与执行循环](server/utils/agentEngine.js) |
-| 登录与访问审批 | [OIDC 登录](server/routes/auth.js) · [账号准入](server/utils/userAccess.js) |
-| 后端启动与数据表 | [服务入口](server/app.js) · [初始化脚本](server/config/database.js) · [数据库说明](docs/database.md) |
-| 外部系统集成 | [服务 API 文档](docs/service-api.md) · [接口实现](server/routes/service.js) · [企业微信推送](server/utils/wecomPush.js) |
+| 页面路由与工作台 | [前端路由](apps/web/src/App.jsx) · [应用布局](apps/web/src/components/AppShell.jsx) · [工作台](apps/web/src/pages/Home.jsx) |
+| 收件箱与新邮件通知 | [阅读界面](apps/web/src/pages/Inbox.jsx) · [收件接口](apps/server/src/routes/inbox.js) · [IMAP IDLE](apps/server/src/services/inboxIdle.js) · [邮件同步](apps/server/src/services/inboxSync.js) |
+| 助手工具与执行过程 | [助手界面](apps/web/src/pages/Assistant.jsx) · [SSE 接口](apps/server/src/routes/ai.js) · [工具定义与执行循环](apps/server/src/services/agentEngine.js) |
+| 登录与访问审批 | [登录与认证路由](apps/server/src/routes/auth.js) · [账号准入](apps/server/src/services/userAccess.js) |
+| 后端启动与数据表 | [服务入口](apps/server/src/app.js) · [初始化脚本](apps/server/src/config/database.js) · [数据库说明](docs/database.md) |
+| 外部系统集成 | [服务 API 文档](docs/service-api.md) · [接口实现](apps/server/src/routes/service.js) · [企业微信推送](apps/server/src/services/wecomPush.js) |
 
 网页助手通过 `POST /api/ai/agent` 发起对话。要增加工具，在 `agentEngine.js` 的 `TOOLS` 中声明参数，在 `TOOL_HANDLERS` 中实现处理逻辑，并在 `getToolDescription` 中补充界面显示的名称。
 
 ### 本地开发
 
-完成上述配置后，在两个终端分别启动后端和前端。Vite 默认监听 `http://localhost:5173`，将 `/api` 和 `/ws` 代理到后端的 `2269` 端口。修改端口时同步调整 [Vite 配置](web/vite.config.js)。
+完成上述配置后，在两个终端分别启动后端和前端。Vite 默认监听 `http://localhost:5173`，将 `/api` 和 `/ws` 代理到后端的 `2269` 端口。修改端口时同步调整 [Vite 配置](apps/web/vite.config.js)。
 
 ```bash
 # 终端一，启动后端并监听文件变化
 npm run dev
 
 # 终端二，启动前端开发服务器
-npm --prefix web run dev
+npm run dev:web
 ```
 
 ### 体验演示数据
 
-为测试账号添加至少一个邮箱后，可用 [演示脚本](server/scripts/seed-demo.js) 写入 6 封虚构邮件和 3 个联系人。默认目标用户为 `1`，可在各条命令中追加 `--user-id 目标用户编号`。
+为测试账号添加至少一个邮箱后，可用 [演示脚本](scripts/seed-demo.js) 写入 6 封虚构邮件和 3 个联系人。默认目标用户为 `1`，可在各条命令中追加 `--user-id 目标用户编号`。
 
 ```bash
-node server/scripts/seed-demo.js                  # 预览将写入的内容
-node server/scripts/seed-demo.js --apply          # 写入或重建演示数据
-node server/scripts/seed-demo.js --clean --apply  # 清理该用户的演示数据
+node scripts/seed-demo.js                  # 预览将写入的内容
+node scripts/seed-demo.js --apply          # 写入或重建演示数据
+node scripts/seed-demo.js --clean --apply  # 清理该用户的演示数据
 ```

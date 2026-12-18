@@ -57,8 +57,7 @@ curl -fsS http://127.0.0.1:2269/health
 ```bash
 git clone https://atomgit.com/li_shuo/postoffice.git /opt/postpilot
 cd /opt/postpilot
-npm ci --omit=dev
-npm --prefix web ci
+npm ci
 npm run build
 ```
 
@@ -124,4 +123,4 @@ nginx -t && systemctl reload nginx
 npm run gen:certs
 ```
 
-然后在 `.env` 中设置 `MTLS_ENABLED=true`（或保持 `auto`）与 `MTLS_CLIENT_USER_MAP=localhost:1`，重启服务后可使用 `node server/scripts/test_mtls.js` 验证连接。
+然后在 `.env` 中设置 `MTLS_ENABLED=true`（或保持 `auto`）与 `MTLS_CLIENT_USER_MAP=localhost:1`，重启服务后可使用 `node scripts/test_mtls.js` 验证连接。

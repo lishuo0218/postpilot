@@ -3,7 +3,7 @@
 module.exports = {
   apps: [{
     name: 'postpilot',
-    script: 'server/app.js',
+    script: 'apps/server/src/app.js',
     // 部署路径，按服务器实际目录修改
     cwd: '/opt/postpilot',
     instances: 1,

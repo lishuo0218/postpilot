@@ -1,40 +1,24 @@
 {
-  "name": "personal-post-office",
+  "name": "postpilot",
   "version": "1.0.0",
+  "private": true,
   "description": "PostPilot - 自托管多账号 AI 邮件客户端",
   "license": "MIT",
   "engines": {
     "node": ">=20.19.0"
   },
-  "main": "server/app.js",
+  "workspaces": [
+    "apps/*"
+  ],
   "scripts": {
-    "start": "node server/app.js",
-    "dev": "node --watch server/app.js",
-    "build": "npm --prefix web run build",
-    "lint": "npm --prefix web run lint",
-    "test": "node --test server/tests/*.test.js",
-    "gen:certs": "node server/scripts/generate-certs.js"
-  },
-  "dependencies": {
-    "axios": "^1.21.0",
-    "cookie-parser": "^1.4.6",
-    "dotenv": "^16.4.5",
-    "express": "^4.22.3",
-    "express-rate-limit": "^8.7.1",
-    "express-validator": "^7.3.2",
-    "helmet": "^8.2.0",
-    "imapflow": "^1.7.8",
-    "jsonwebtoken": "^9.0.2",
-    "lunar-javascript": "^1.7.7",
-    "mailparser": "^3.12.4",
-    "mammoth": "^1.13.0",
-    "multer": "^2.5.0",
-    "mysql2": "^3.24.6",
-    "nodemailer": "^10.2.1",
-    "otplib": "^13.4.1",
-    "pdf-parse": "^1.1.1",
-    "ws": "^8.21.0",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+    "start": "node apps/server/src/app.js",
+    "dev": "node --watch apps/server/src/app.js",
+    "dev:web": "npm --workspace @postpilot/web run dev",
+    "build": "npm --workspace @postpilot/web run build",
+    "lint": "npm --workspace @postpilot/web run lint",
+    "test": "node --test tests/*.test.js",
+    "gen:certs": "node scripts/generate-certs.js",
+    "seed:demo": "node scripts/seed-demo.js"
   },
   "overrides": {
     "qs": "^6.16.2",

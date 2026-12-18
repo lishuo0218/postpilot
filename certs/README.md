@@ -22,7 +22,7 @@
 ```bash
 npm run gen:certs
 # 如需强制覆盖已有证书：
-node server/scripts/generate-certs.js --force
+node scripts/generate-certs.js --force
 ```
 
 生成后请配合 `.env` 配置：
@@ -57,5 +57,5 @@ openssl x509 -req -in client.csr -CA ca-cert.pem -CAkey /path/to/private/ca-key.
 - 轮换证书并重启服务后，可运行以下命令验证：
 
 ```bash
-node server/scripts/test_mtls.js
+node scripts/test_mtls.js
 ```
