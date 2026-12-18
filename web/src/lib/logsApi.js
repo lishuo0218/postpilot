@@ -2,20 +2,22 @@
  * 发送日志 API 封装
  *
  * 对接后端 /api/email/logs 系列接口：
- * - 列表（按 batch_id 分组，支持 all/normal/forward 筛选与分页）
+ * - 列表（按 batch_id 分组，支持 personal/system/all 筛选与分页）
  * - 批次追踪详情 / 单条追踪详情
  * - 删除发送记录
  */
 import { api } from './api';
 
-export async function fetchEmailLogs(opts = {}) {
+export async function fetchEmailLogs(opts = {}, signal) {
   const params = new URLSearchParams();
   if (opts.page) params.set('page', opts.page);
   if (opts.pageSize) params.set('pageSize', opts.pageSize);
   if (opts.filter) params.set('filter', opts.filter);
-  const data = await api('/api/email/logs?' + params.toString());
+  const data = await api('/api/email/logs?' + params.toString(), { signal });
   return {
     logs: data.logs || [],
+    counts: data.counts,
+    failed: data.failed || 0,
     pagination: data.pagination || { page: 1, pageSize: 20, total: 0 },
   };
 }

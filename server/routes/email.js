@@ -442,33 +442,63 @@ router.post('/send', checkUploadSize, upload.array('attachments', 20), async (re
   }
 });
 
+// 来源与投递结果相互独立。外部同步邮件无法判定发起方式，仅在「全部」里展示。
+const logCategorySql = `CASE
+  WHEN is_forward = 1 OR source = 'api' THEN 'system'
+  WHEN source = 'server' THEN 'synced'
+  WHEN scheduled_at IS NOT NULL OR subject LIKE '【节日祝福】%' THEN 'system'
+  ELSE 'personal'
+END`;
+
 // 获取发送记录（按批次分组）
 router.get('/logs', async (req, res) => {
   try {
     const page = parseInt(req.query.page) || 1;
     const pageSize = parseInt(req.query.pageSize) || 20;
     const offset = (page - 1) * pageSize;
-    const filter = req.query.filter; // all | normal | forward（普通发送/自动转发筛选）
+    const filter = req.query.filter;
 
     // 构造筛选条件
     let whereSql = 'WHERE user_id = ?';
     const params = [req.user.id];
-    if (filter === 'normal') {
+    if (filter === 'personal' || filter === 'system') {
+      whereSql += ' AND (' + logCategorySql + ') = ?';
+      params.push(filter);
+    } else if (filter === 'normal') {
+      // 兼容旧版客户端的普通发送和自动转发筛选。
       whereSql += ' AND (is_forward = 0 OR is_forward IS NULL)';
     } else if (filter === 'forward') {
       whereSql += ' AND is_forward = 1';
     }
 
-    // 获取分组后的记录（按 batch_id 分组，无 batch_id 的单独成组）
+    // 先筛选再分页，时间相同时按 id 排序，避免翻页时出现重复记录。
     const [logs] = await pool.query(
-      'SELECT id, user_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, error_message, scheduled_at, sent_at, tracking_id, is_read, read_count, first_read_at, last_read_at, trackable, batch_id, attachments, is_forward, source, folder_name FROM email_logs ' + whereSql + ' ORDER BY COALESCE(scheduled_at, sent_at) DESC LIMIT ? OFFSET ?',
+      `SELECT id, user_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html,
+              status, error_message, scheduled_at, sent_at, tracking_id, is_read, read_count,
+              first_read_at, last_read_at, trackable, batch_id, attachments, is_forward, source,
+              folder_name, ${logCategorySql} AS category
+       FROM email_logs ${whereSql} ORDER BY COALESCE(scheduled_at, sent_at) DESC, id DESC LIMIT ? OFFSET ?`,
       params.concat([pageSize, offset])
     );
 
-    const [countResult] = await pool.query(
-      'SELECT COUNT(*) as total FROM email_logs ' + whereSql,
-      params
+    const [totals] = await pool.query(
+      `SELECT ${logCategorySql} AS category, is_forward, COUNT(*) AS total,
+              COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed
+       FROM email_logs WHERE user_id = ? GROUP BY category, is_forward`,
+      [req.user.id]
     );
+    const counts = { personal: 0, system: 0, all: 0 };
+    let total = 0;
+    let failed = 0;
+    for (const row of totals) {
+      counts.all += row.total;
+      if (row.category !== 'synced') counts[row.category] += row.total;
+      if ((filter === 'personal' || filter === 'system') && filter !== row.category) continue;
+      if (filter === 'normal' && row.is_forward === 1) continue;
+      if (filter === 'forward' && row.is_forward !== 1) continue;
+      total += row.total;
+      failed += row.failed;
+    }
 
     // 按 batch_id 分组
     var groupedLogs = [];
@@ -499,6 +529,7 @@ router.get('/logs', async (req, res) => {
           trackable: log.trackable,
           isForward: log.is_forward === 1,
           source: log.source || 'local',
+          category: log.category,
           folderName: log.folder_name || null,
           // 后台预览不展示追踪像素：否则打开详情抽屉就会触发 /api/email/track，
           // 把「自己预览」误记成「收件人已读」。DB 中存储的仍是发送时的原始正文。
@@ -535,10 +566,12 @@ router.get('/logs', async (req, res) => {
 
     res.json({
       logs: groupedLogs,
+      counts,
+      failed,
       pagination: {
         page: page,
         pageSize: pageSize,
-        total: countResult[0].total
+        total
       }
     });
   } catch (err) {

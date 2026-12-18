@@ -4,19 +4,18 @@ import { Segments } from '../components/Segments'
  *
  * 功能：
  * - 卡片列表展示发送批次（按 batch_id 分组）
- * - 筛选：全部 / 普通发送 / 自动转发
- * - 分页 + 批量删除
+ * - 筛选：个人邮件 / 系统邮件 / 全部
+ * - 滚动加载 + 批量删除
  * - 详情抽屉：完整主题、收件人追踪、邮件正文预览、附件列表
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { memo, useState, useEffect, useCallback, useRef } from 'react';
 import { PageHeader } from '../components/PageHeader';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { Spinner } from '../components/Spinner';
 import { EmptyState } from '../components/EmptyState';
 import { Badge } from '../components/Badge';
-import { Pagination } from '../components/Pagination';
 import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { HtmlPreview } from '../components/HtmlPreview';
@@ -32,6 +31,7 @@ import {
 import styles from './Logs.module.css';
 
 const PAGE_SIZE = 20;
+const CATEGORIES = { personal: '个人邮件', system: '系统邮件', all: '全部' };
 
 export default function LogsPage() {
   const [layout, setLayout] = useState('rows')
@@ -41,10 +41,15 @@ export default function LogsPage() {
   const [logs, setLogs] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, pageSize: PAGE_SIZE, total: 0 });
   const [loading, setLoading] = useState(true);
+  const [counts, setCounts] = useState(null);
+  const [failed, setFailed] = useState(0);
+  const [retryPage, setRetryPage] = useState(null);
+  const request = useRef(null);
+  const sentinel = useRef(null);
 
-  /* ---------- 筛选与分页 ---------- */
-  const [filter, setFilter] = useState('all'); // 'all' | 'normal' | 'forward'
-  const [page, setPage] = useState(1);
+  /* ---------- 筛选与滚动加载 ---------- */
+  const [filter, setFilter] = useState('personal');
+  const hasMore = pagination.page * pagination.pageSize < pagination.total;
 
   /* ---------- 选中 ---------- */
   const [selected, setSelected] = useState(new Set());
@@ -64,38 +69,63 @@ export default function LogsPage() {
   const [deleteTarget, setDeleteTarget] = useState(null); // { batchIds: number[] }
 
   /* ---------- 加载列表 ---------- */
-  const loadLogs = useCallback(async () => {
+  const loadLogs = useCallback(async (page = 1, append = false) => {
+    if (append && request.current) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
+    setRetryPage(null);
+    if (!append) setLogs([]);
     try {
-      const data = await fetchEmailLogs({ page, pageSize: PAGE_SIZE, filter });
-      setLogs(data.logs);
+      const data = await fetchEmailLogs({ page, pageSize: PAGE_SIZE, filter }, controller.signal);
+      if (controller.signal.aborted) return;
+      setLogs(prev => append ? mergeLogs(prev, data.logs) : data.logs);
       setPagination(data.pagination);
+      setCounts(data.counts);
+      setFailed(data.failed);
     } catch (err) {
+      if (controller.signal.aborted) return;
+      setRetryPage(page);
       toast.error(err.message || '加载发送日志失败');
     } finally {
-      setLoading(false);
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
     }
-  }, [page, filter, toast]);
+  }, [filter, toast]);
 
   useEffect(() => {
     loadLogs();
+    return () => request.current?.abort();
   }, [loadLogs]);
 
-  /* ---------- 筛选变更时重置页码与选中 ---------- */
   useEffect(() => {
-    setPage(1);
+    const target = sentinel.current;
+    if (!target || !hasMore || loading || retryPage) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) loadLogs(pagination.page + 1, true);
+    }, { root: target.closest('main'), rootMargin: '0px 0px 400px 0px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [hasMore, loading, retryPage, pagination.page, loadLogs]);
+
+  const changeFilter = (next) => {
+    if (next === filter) return;
+    setFilter(next);
     setSelected(new Set());
-  }, [filter]);
+  };
 
   /* ---------- 选中操作 ---------- */
-  const toggleSelect = (key) => {
+  const toggleSelect = useCallback((key) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
-  };
+  }, []);
 
   const toggleSelectAll = () => {
     setSelected((prev) => {
@@ -114,7 +144,7 @@ export default function LogsPage() {
     const targetKey = logKey(log);
     setDetailLoading(true);
     try {
-      // 列表按 20 行分页，大收件人批次的头部统计可能只覆盖分页内的部分记录；
+      // 列表每次加载 20 行，大收件人批次可能尚未加载完整。
       // 追踪接口会返回整个批次的完整数据，用它重算统计值。
       // 无 batch_id 的旧记录（单条）走 tracking-single。
       let recipients = null;
@@ -129,14 +159,7 @@ export default function LogsPage() {
       if (reqId !== detailReqIdRef.current) return;
 
       if (recipients && recipients.length > 0) {
-        const readCount = recipients.filter((r) => isRecipientTrackable(r) && r.is_read === 1).length;
-        const trackableCount = recipients.filter((r) => isRecipientTrackable(r)).length;
-        const patch = {
-          recipients,
-          readCount,
-          trackableCount,
-          totalRecipients: recipients.length,
-        };
+        const patch = recipientSummary(recipients);
         setDetailLog((prev) => (prev && logKey(prev) === targetKey ? { ...prev, ...patch } : prev));
         setLogs((prevLogs) =>
           prevLogs.map((item) => (logKey(item) === targetKey ? { ...item, ...patch } : item))
@@ -154,11 +177,11 @@ export default function LogsPage() {
     }
   }, [toast]);
 
-  const openDetail = (log) => {
+  const openDetail = useCallback((log) => {
     setDetailOpen(true);
     setDetailLog(log);
     loadDetailTracking(log, { silentError: true });
-  };
+  }, [loadDetailTracking]);
 
   const refreshDetail = () => {
     if (!detailLog || detailLoading) return;
@@ -208,12 +231,14 @@ export default function LogsPage() {
       setDeleteOpen(false);
       setSelected(new Set());
       setDetailLog(null);
-      // 当前页删空且非首页时回到上一页，否则重新加载
-      if (logs.length === count && page > 1) {
-        setPage(page - 1);
-      } else {
-        loadLogs();
-      }
+      // 删除会改变后续偏移量。保留已加载的其他邮件，从剩余记录末尾重新衔接。
+      request.current?.abort();
+      request.current = null;
+      const removed = new Set([...deleteTarget.batchIds, ...deleteTarget.ids.map(id => 'single_' + id)]);
+      setLogs(prev => prev.filter(log => !removed.has(logKey(log))));
+      const loaded = Math.min(pagination.page * PAGE_SIZE, pagination.total);
+      const remaining = Math.max(0, loaded - (result.deletedCount ?? count));
+      loadLogs(Math.floor(remaining / PAGE_SIZE) + 1, true);
     } catch (err) {
       toast.error(err.message || '删除失败');
     }
@@ -224,14 +249,16 @@ export default function LogsPage() {
     <div className={styles.page}>
       <PageHeader
         title="已发送"
-        description={pagination.total + " 条发送记录 · 选择一封邮件查看投递状态与阅读追踪"}
+        description={logs.length > 0 && failed > 0
+          ? <>{pagination.total} 条发送记录 · <span className={styles.failures}>{failed} 条发送失败</span></>
+          : '选择一封邮件查看投递状态与阅读追踪'}
         actions={
           <Button
             variant="outline"
             size="sm"
             icon="refresh"
-            onClick={loadLogs}
-            loading={loading}
+            onClick={() => { setSelected(new Set()); loadLogs(); }}
+            loading={loading && !logs.length}
           >
             刷新
           </Button>
@@ -240,8 +267,12 @@ export default function LogsPage() {
 
       {/* ============ 筛选栏 ============ */}
       <div className={styles.toolbar}>
-        <Segments label="发送类型" value={filter} onChange={setFilter}
-          options={[['all','全部'],['normal','普通发送'],['forward','自动转发']]}/>
+        <Segments label="邮件分类" value={filter} onChange={changeFilter}
+          options={Object.entries(CATEGORIES).map(([id, label]) => [
+            id, <span className={styles.category} key={id}>{label}
+              {counts && <span className={styles.count}>{counts[id]}</span>}
+            </span>,
+          ])}/>
         <Segments label="显示方式" value={layout} onChange={setLayout} options={[['rows','列表'],['cards','卡片']]}/>
       </div>
 
@@ -265,13 +296,15 @@ export default function LogsPage() {
       )}
 
       {/* ============ 列表 ============ */}
-      {loading ? (
+      {loading && !logs.length ? (
         <div className={styles.loadingState}><Spinner /></div>
+      ) : retryPage && !logs.length ? (
+        <EmptyState icon="alertTriangle" title="加载发送记录失败" description="请点击刷新重试" />
       ) : logs.length === 0 ? (
         <EmptyState
           icon="send"
-          title="暂无发送记录"
-          description="发送邮件后，这里会显示发送历史和阅读追踪"
+          title={filter === 'all' ? '暂无发送记录' : '暂无' + CATEGORIES[filter]}
+          description={counts?.all ? '切换到「全部」查看其他发送记录' : '发送邮件后，这里会显示发送历史和阅读追踪'}
         />
       ) : (
         <>
@@ -282,7 +315,7 @@ export default function LogsPage() {
                 checked={allSelected}
                 onChange={toggleSelectAll}
               />
-              <span>全选当前页</span>
+              <span>全选已加载的 {logs.length} 项</span>
             </label>
           )}
 
@@ -291,19 +324,22 @@ export default function LogsPage() {
               <LogCard
                 key={logKey(log)}
                 log={log}
+                showCategory={filter === 'all'}
                 selected={selected.has(logKey(log))}
-                onSelect={() => toggleSelect(logKey(log))}
-                onOpen={() => openDetail(log)}
+                onSelect={toggleSelect}
+                onOpen={openDetail}
               />
             ))}
           </div>
 
-          <Pagination
-            page={pagination.page}
-            pageSize={pagination.pageSize}
-            total={pagination.total}
-            onChange={n => { setSelected(new Set()); setPage(n) }}
-          />
+          <div ref={sentinel} className={styles.listEnd} role="status">
+            {retryPage ? (
+              <Button size="sm" variant="outline" icon="refresh" onClick={() => loadLogs(retryPage, true)}>
+                加载失败，点击重试
+              </Button>
+            ) : loading ? <><Spinner size="sm" />正在加载更多邮件</>
+              : !hasMore && '已加载全部邮件'}
+          </div>
         </>
       )}
 
@@ -368,19 +404,14 @@ export default function LogsPage() {
 
 /* ---------- 发送批次卡片 ---------- */
 
-function LogCard({ log, selected, onSelect, onOpen }) {
-  const status = log.status || 'pending';
-  const statusVariant =
-    status === 'success' ? 'success' : status === 'failed' ? 'danger' : 'warning';
-  const statusText =
-    status === 'success' ? '成功' : status === 'failed' ? '失败' : '发送中';
+const LogCard = memo(function LogCard({ log, selected, onSelect, onOpen, showCategory }) {
   const attachments = Array.isArray(log.attachments) ? log.attachments : [];
 
   return (
     <div
       className={`${styles.card} ${selected ? styles.cardSelected : ''}`}
-      onClick={onOpen}
-      onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen() }}
+      onClick={() => onOpen(log)}
+      onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(log) }}
       role="button"
       tabIndex={0}
     >
@@ -390,7 +421,7 @@ function LogCard({ log, selected, onSelect, onOpen }) {
           checked={selected}
           onChange={(e) => {
             e.stopPropagation();
-            onSelect();
+            onSelect(logKey(log));
           }}
           onClick={(e) => e.stopPropagation()}
           className={styles.cardCheckbox}
@@ -405,8 +436,9 @@ function LogCard({ log, selected, onSelect, onOpen }) {
       </div>
 
       <div className={styles.cardBadges}>
-        <Badge variant={statusVariant} size="xs" dot>{statusText}</Badge>
-        {log.isForward && <Badge variant="info" size="xs">自动转发</Badge>}
+        <DeliveryStatus log={log} />
+        {log.isForward ? <Badge variant="info" size="xs">自动转发</Badge>
+          : showCategory && <Badge size="xs">{categoryText(log)}</Badge>}
         {attachments.length > 0 && (
           <Badge variant="neutral" size="xs">附件 {attachments.length}</Badge>
         )}
@@ -417,10 +449,10 @@ function LogCard({ log, selected, onSelect, onOpen }) {
           <Icon name="user" size={12} />
           {log.totalRecipients ?? 0} 个收件人
         </span>
-        <span className={styles.metaItem}>
+        {log.trackableCount > 0 && <span className={styles.metaItem}>
           <Icon name="eye" size={12} />
-          已读 {log.readCount ?? 0}/{log.trackableCount ?? 0}
-        </span>
+          已读 {log.readCount ?? 0}/{log.trackableCount}
+        </span>}
       </div>
 
       <div className={styles.cardFooter}>
@@ -434,16 +466,11 @@ function LogCard({ log, selected, onSelect, onOpen }) {
       </div>
     </div>
   );
-}
+});
 
 /* ---------- 详情内容 ---------- */
 
 function LogDetail({ log, loading, refreshKey, onRefresh, onExpand }) {
-  const status = log.status || 'pending';
-  const statusVariant =
-    status === 'success' ? 'success' : status === 'failed' ? 'danger' : 'warning';
-  const statusText =
-    status === 'success' ? '发送成功' : status === 'failed' ? '发送失败' : '发送中';
   const recipients = Array.isArray(log.recipients) ? log.recipients : [];
   const attachments = Array.isArray(log.attachments) ? log.attachments : [];
   const singleRecipient = recipients.length === 1 ? recipients[0] : null;
@@ -455,9 +482,10 @@ function LogDetail({ log, loading, refreshKey, onRefresh, onExpand }) {
       <h2 className={styles.detailSubject}>{log.subject || '(无主题)'}</h2>
 
       <div className={styles.detailBadges}>
-        <Badge variant={statusVariant} size="sm" dot>{statusText}</Badge>
+        <DeliveryStatus log={log} detail />
+        <Badge size="sm">{categoryText(log)}</Badge>
         {log.isForward && <Badge variant="info" size="sm">自动转发</Badge>}
-        {log.source && <Badge variant="neutral" size="sm">{sourceText(log.source)}</Badge>}
+        {log.source === 'api' && <Badge variant="info" size="sm">API</Badge>}
       </div>
 
       {log.errorMessage && (
@@ -503,7 +531,7 @@ function LogDetail({ log, loading, refreshKey, onRefresh, onExpand }) {
         <div className={styles.metaRow}>
           <span className={styles.metaLabel}><Icon name="eye" size={13} /> 阅读</span>
           <span className={styles.metaValue}>
-            {log.readCount ?? 0} 已读 / {log.trackableCount ?? 0} 可追踪
+            {log.trackableCount > 0 ? `${log.readCount ?? 0} 已读 / ${log.trackableCount} 可追踪` : '不可追踪'}
           </span>
         </div>
       </div>
@@ -811,6 +839,40 @@ function RecipientRow({ recipient, refreshKey }) {
 
 /* ---------- 工具函数 ---------- */
 
+function recipientSummary(recipients) {
+  const trackable = recipients.filter(isRecipientTrackable);
+  return {
+    recipients,
+    totalRecipients: recipients.length,
+    trackableCount: trackable.length,
+    readCount: trackable.filter(r => r.is_read === 1).length,
+  };
+}
+
+// 服务端按收件人行分段，同一批次可能跨段。保留已有详情追踪数据并按行 id 去重。
+function mergeLogs(previous, incoming) {
+  const groups = new Map(previous.map(log => [logKey(log), log]));
+  for (const log of incoming) {
+    const key = logKey(log);
+    const existing = groups.get(key);
+    if (!existing) {
+      groups.set(key, log);
+    } else if (log.batchId) {
+      const rows = new Map(existing.recipients.map(row => [row.id, row]));
+      for (const row of log.recipients) {
+        if (!rows.has(row.id)) rows.set(row.id, row);
+      }
+      groups.set(key, {
+        ...existing,
+        bodyHtml: existing.bodyHtml || log.bodyHtml,
+        bodyText: existing.bodyText || log.bodyText,
+        ...recipientSummary([...rows.values()]),
+      });
+    }
+  }
+  return [...groups.values()];
+}
+
 function isRecipientTrackable(r) {
   return Boolean(
     r &&
@@ -871,8 +933,21 @@ function formatFileSize(bytes) {
   return (bytes / 1048576).toFixed(1) + ' MB';
 }
 
-function sourceText(source) {
-  const map = { manual: '手动', api: 'API', forward: '转发', schedule: '定时' };
-  return map[source] || source;
+function categoryText(log) {
+  return CATEGORIES[log.category] || '邮箱同步';
+}
+
+function DeliveryStatus({ log, detail = false }) {
+  const recipients = log.recipients || [];
+  const failures = recipients.filter((r) => r.status === 'failed').length;
+  const status = failures > 0 && failures < recipients.length ? 'partial' : log.status;
+  const [variant, text] = {
+    success: ['success', detail ? '发送成功' : '成功'],
+    failed: ['danger', '发送失败'],
+    partial: ['danger', '部分失败'],
+    cancelled: ['neutral', '已取消'],
+    pending: ['warning', '待发送'],
+  }[status] || ['neutral', '未知状态'];
+  return <Badge variant={variant} size={detail ? 'sm' : 'xs'} dot>{text}</Badge>;
 }
 

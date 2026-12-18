@@ -14,39 +14,27 @@
   flex-wrap: wrap;
 }
 
-.filterGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  background: var(--paper);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-}
-
-.filterBtn {
+.category {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--transition-fast);
+  white-space: nowrap;
 }
 
-.filterBtn:hover {
-  color: var(--text);
+.count {
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
 }
 
-.filterActive {
-  background: var(--primary);
-  color: var(--text-on-primary);
-  box-shadow: var(--shadow);
+.failures {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+@container (max-width: 420px) {
+  .toolbar :global(.segments) button { padding-inline: 6px; }
+  .category { gap: 4px; }
 }
 
 /* ============ 批量操作栏 ============ */
@@ -107,6 +95,16 @@
   justify-content: center;
   align-items: center;
   padding: 80px 0;
+}
+
+.listEnd {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
 }
 
 /* ============ 卡片网格 ============ */
