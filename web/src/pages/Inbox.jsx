@@ -1,15 +1,16 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowLeft, CirclePlus, Forward, List, Mail, MailOpen, PanelRight, Settings, RefreshCw, Sparkles } from 'lucide-react'
+import {
+  ChevronDown, ChevronLeft, CirclePlus, Download, FileText, Forward, List, LoaderCircle,
+  Mail, MailOpen, PanelRight, RefreshCw, Reply, ReplyAll, Settings, Sparkles,
+} from 'lucide-react'
 import { MailRow, StarButton } from '../components/MailRow'
 import { SenderAvatar } from '../components/SenderAvatar'
 import { useWorkspace } from '../lib/workspace'
 import { escapeHtml } from '../lib/utils'
 import { Button } from '../components/Button';
-import { Icon } from '../components/Icon';
 import { Spinner } from '../components/Spinner';
 import { EmptyState } from '../components/EmptyState';
-import { Badge } from '../components/Badge';
 import { Drawer } from '../components/Drawer';
 import { HtmlPreview } from '../components/HtmlPreview';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -81,8 +82,14 @@ export default function InboxPage({ starred = false }) {
 
   /* ---------- 邮件详情 ---------- */
   const detailOpen = detailId > 0;
-  const [detailEmail, setDetailEmail] = useState(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [requestedId, setRequestedId] = useState(detailId)
+  const [detailEmail, setDetailEmail] = useState(undefined)
+  // 切换邮件时，避免把上一封的正文和操作短暂挂到新的邮件 ID 上。
+  if (!Object.is(requestedId, detailId)) {
+    setRequestedId(detailId)
+    setDetailEmail(undefined)
+  }
+  const detailLoading = detailEmail === undefined
 
   /* ---------- 同步 ---------- */
   const [syncing, setSyncing] = useState(false);
@@ -106,22 +113,19 @@ export default function InboxPage({ starred = false }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   /* ---------- 加载列表 ---------- */
+  const starredIds = starred ? stars : null
   const fetchPage = useCallback(async (pageNum) => {
-    if (starred) {
-      const ids = stars.slice((pageNum - 1) * PAGE_SIZE, pageNum * PAGE_SIZE)
-      if (ids.length === 0) {
-        return { emails: [], pagination: { page: pageNum, pageSize: PAGE_SIZE, total: stars.length } }
-      }
+    if (starredIds) {
+      const ids = starredIds.slice((pageNum - 1) * PAGE_SIZE, pageNum * PAGE_SIZE)
+      const pagination = { page: pageNum, pageSize: PAGE_SIZE, total: starredIds.length }
+      if (ids.length === 0) return { emails: [], pagination }
       const data = await fetchInboxEmails({
         page: 1, pageSize: ids.length, filter, accountId, keyword, ids,
       })
-      return {
-        emails: data.emails || [],
-        pagination: { page: pageNum, pageSize: PAGE_SIZE, total: stars.length },
-      }
+      return { emails: data.emails || [], pagination }
     }
     return fetchInboxEmails({ page: pageNum, pageSize: PAGE_SIZE, filter, accountId, keyword })
-  }, [starred, stars, filter, accountId, keyword])
+  }, [starredIds, filter, accountId, keyword])
 
   const loadFirstPage = useCallback(async () => {
     const version = ++listRequest.current
@@ -240,7 +244,7 @@ export default function InboxPage({ starred = false }) {
     }
     const request = listRequest
     return () => { request.current++ }
-  }, [queryKey, revision])
+  }, [queryKey, revision, loadFirstPage, refreshLoadedPages])
 
   /* ---------- 滚动到底部自动加载下一页 ---------- */
   useEffect(() => {
@@ -293,9 +297,7 @@ export default function InboxPage({ starred = false }) {
   /* ---------- 邮件详情 ---------- */
   useEffect(() => {
     const version = ++detailRequest.current
-    setDetailEmail(null)
     if (!detailOpen) return
-    setDetailLoading(true)
     fetchInboxEmail(detailId).then(full => {
       if (version !== detailRequest.current) return
       setDetailEmail(full)
@@ -314,9 +316,9 @@ export default function InboxPage({ starred = false }) {
         })
       }
     }).catch(err => {
-      if (version === detailRequest.current) toast.error(err.message)
-    }).finally(() => {
-      if (version === detailRequest.current) setDetailLoading(false)
+      if (version !== detailRequest.current) return
+      setDetailEmail(null)
+      toast.error(err.message)
     })
     const request = detailRequest
     return () => { request.current++ }
@@ -460,7 +462,7 @@ export default function InboxPage({ starred = false }) {
   const reply = detailEmail && buildReplyDraft(detailEmail, false)
   return (
     <div className={'mailbox live-mail ' + (detailOpen ? 'reading ' : '') + (split ? 'split' : '')}>
-      <section className="mail-list" ref={listRef}>
+      <section className={`mail-list ${styles.mailList}`} id="inbox-list" ref={listRef}>
         <header>
           <h2>{starred ? '星标邮件' : '收件箱'}</h2>
           <small>{pagination.total}</small><div className="push"/>
@@ -525,27 +527,37 @@ export default function InboxPage({ starred = false }) {
           </div>
         </>}
       </section>
-      {detailOpen ? <article className="reader" key={detailId}>
-        <div className="reader-tools">
-          <button className="icon" aria-label="返回列表" onClick={() => change('id', null)}><ArrowLeft/></button>
+      {split && <ListDivider listRef={listRef}/>}
+      {detailOpen ? <article className={styles.reader} key={detailId} aria-label="阅读邮件">
+        <div className={styles.tools} role="group" aria-label="邮件操作">
+          <button className="icon" aria-label="返回列表" onClick={() => change('id', null)}><ChevronLeft/></button>
           {detailEmail && <>
-            <button className="icon push" data-tip-detail="将这封邮件关联到工作台的待办列表。" aria-label="加入待办" onClick={() => {
+            <span className={styles.rule}/>
+            <StarButton id={detailId}/>
+            <button className="icon" aria-label={detailEmail.is_read ? '标为未读' : '标为已读'} onClick={toggleRead}>
+              {detailEmail.is_read ? <Mail/> : <MailOpen/>}</button>
+            <button className="icon" data-tip-detail="将这封邮件关联到工作台的待办列表。" aria-label="加入待办" onClick={() => {
               setTasks(prev => [{ id: Date.now(), name: detailEmail.subject || '回复邮件', mail: detailId }, ...prev.filter(t => t.mail !== detailId)])
               toast.success('已加入工作台待办')
             }}><CirclePlus/></button>
-            <button className="icon" aria-label={detailEmail.is_read ? '标为未读' : '标为已读'} onClick={toggleRead}>
-              {detailEmail.is_read ? <Mail/> : <MailOpen/>}</button>
-            <StarButton id={detailId}/>
+            <span className="push"/>
+            <button className="icon" aria-label="回复" onClick={() => compose(reply)}><Reply/></button>
+            <button className="icon" aria-label="回复全部" onClick={() => compose(buildReplyDraft(detailEmail, true))}><ReplyAll/></button>
             <button className="icon" aria-label="转发" onClick={openForwardModal}><Forward/></button>
+            <span className={styles.rule}/>
+            <button className={styles.summary} aria-label="AI 摘要" data-tip-detail="提取这封邮件的要点和待办事项。"
+              onClick={() => ask('请读取收件箱邮件 ID ' + detailId + ' 并概括主要内容、截止时间与待办。只做分析。')}>
+              <Sparkles size={16}/><span>AI 摘要</span>
+            </button>
           </>}
         </div>
-        {detailLoading ? <Spinner/> : detailEmail ? <>
-          <EmailDetail email={detailEmail} summarize={() => ask('请读取收件箱邮件 ID ' + detailId + ' 并概括主要内容、截止时间与待办。只做分析。')}/>
-          <div className="reply-bar">
-            <Button variant="outline" icon="reply" onClick={() => compose(reply)}>回复</Button>
-            <Button variant="ghost" icon="replyAll" onClick={() => compose(buildReplyDraft(detailEmail, true))}>回复全部</Button>
-            <button className="action tinted" onClick={() => ask('请读取收件箱邮件 ID ' + detailId + '，仅起草回复正文，不发送，也不要包含主题、解释或引用。', reply)}><Sparkles/>AI 回复</button>
-          </div>
+        {detailLoading ? <div className={styles.detailLoading}><Spinner/></div> : detailEmail ? <>
+          <EmailDetail email={detailEmail}/>
+          <footer className={styles.replies}>
+            <button onClick={() => compose(reply)}><Reply size={16}/>回复</button>
+            <button onClick={() => compose(buildReplyDraft(detailEmail, true))}><ReplyAll size={16}/>回复全部</button>
+            <button onClick={() => ask('请读取收件箱邮件 ID ' + detailId + '，仅起草回复正文，不发送，也不要包含主题、解释或引用。', reply)}><Sparkles size={16}/>AI 回复</button>
+          </footer>
         </> : <div className="empty">无法加载此邮件</div>}
       </article> : <div className="empty reader-placeholder"><MailOpen/>选择一封邮件阅读</div>}
 
@@ -698,7 +710,69 @@ export default function InboxPage({ starred = false }) {
   );
 }
 
-function EmailDetail({ email, summarize }) {
+const widthKey = 'pilot-inbox-list-width'
+const minList = 316
+
+function ListDivider({ listRef }) {
+  const [preferred, setPreferred] = useState(() => Number(localStorage.getItem(widthKey)) || 0)
+  const [available, setAvailable] = useState(0)
+  const drag = useRef(null)
+  const maxList = Math.max(minList, Math.min(620, available - 430))
+  const clamp = value => Math.min(maxList, Math.max(minList, Math.round(value)))
+  const width = clamp(preferred || Math.min(440, Math.max(327, available * 0.34)))
+
+  useLayoutEffect(() => {
+    const box = listRef.current.parentElement
+    const observer = new ResizeObserver(() => setAvailable(box.clientWidth))
+    setAvailable(box.clientWidth)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [listRef])
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    list.style.setProperty('--list-width', width + 'px')
+    return () => list.style.removeProperty('--list-width')
+  }, [listRef, width])
+
+  function save(value) {
+    setPreferred(value)
+    if (value) localStorage.setItem(widthKey, String(value))
+    else localStorage.removeItem(widthKey)
+  }
+
+  return <div className={styles.divider} role="separator" tabIndex={0}
+    aria-label="调整邮件列表宽度" aria-orientation="vertical" aria-controls="inbox-list"
+    aria-valuenow={width} aria-valuemin={minList} aria-valuemax={maxList} aria-valuetext={width + ' 像素'}
+    data-tip-detail="拖动或按左右方向键调整，双击恢复默认宽度。"
+    onPointerDown={event => {
+      if (event.button !== 0 || !event.isPrimary) return
+      drag.current = { id: event.pointerId, offset: event.clientX - width, initial: preferred }
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }}
+    onPointerMove={event => {
+      if (drag.current?.id === event.pointerId) setPreferred(clamp(event.clientX - drag.current.offset))
+    }}
+    onPointerUp={event => {
+      if (drag.current?.id !== event.pointerId) return
+      if (preferred !== drag.current.initial) save(clamp(event.clientX - drag.current.offset))
+      drag.current = null
+    }}
+    onLostPointerCapture={() => {
+      if (drag.current) setPreferred(drag.current.initial)
+      drag.current = null
+    }}
+    onDoubleClick={() => save(0)}
+    onKeyDown={event => {
+      const widths = { ArrowLeft: clamp(width - 16), ArrowRight: clamp(width + 16), Home: minList, End: maxList, Enter: 0 }
+      if (!Object.hasOwn(widths, event.key)) return
+      event.preventDefault()
+      save(widths[event.key])
+    }}
+  />
+}
+
+function EmailDetail({ email }) {
   const toast = useToast();
   const [downloadingIndex, setDownloadingIndex] = useState(-1);
 
@@ -715,97 +789,69 @@ function EmailDetail({ email, summarize }) {
     }
   }, [email.id, toast]);
 
+  const date = new Date(email.received_at)
+  const recipients = parseEmailList(email.to_email)
+  const recipient = recipients[0]?.name || recipients[0]?.email
+  const attachments = Array.isArray(email.attachments) ? email.attachments : []
+
   return (
     <div className={styles.detail}>
-      <h2 className={styles.detailSubject}>{email.subject || '(无主题)'}</h2>
-
-      <div className={styles.detailMeta}>
-        <div className={styles.detailSender}>
-          <SenderAvatar className={styles.detailAvatar} email={email.from_email} name={email.from_name}/>
-          <div>
-            <div className={styles.detailFromName}>
-              {email.from_name || email.from_email}
-            </div>
-            <div className={styles.detailFromEmail}>
-              {email.from_email}
-            </div>
+      <h1 className={styles.subject}>{email.subject || '(无主题)'}</h1>
+      <div className={styles.meta}>
+        <SenderAvatar email={email.from_email} name={email.from_name}/>
+        <div className={styles.sender}>
+          <div className={styles.identity}>
+            <strong>{email.from_name || email.from_email || '未知发件人'}</strong>
+            {email.from_name && email.from_email && <span>{email.from_email}</span>}
           </div>
+          {email.received_at && !Number.isNaN(+date) &&
+            <time dateTime={date.toISOString()} title={date.toLocaleString('zh-CN')}>
+              {date.toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hour12: false })}
+            </time>}
         </div>
-        <div className={styles.detailMetaRight}>
-          {email.account_name && (
-            <Badge variant="neutral" size="xs">{email.account_name}</Badge>
-          )}
-          <span className={styles.detailDate}>
-            {new Date(email.received_at).toLocaleString('zh-CN')}
-          </span>
-        </div>
+        <details className={styles.addresses}>
+          <summary>
+            <span>{recipient ? '收件人：' + recipient : email.from_email || '邮件详情'}</span>
+            {recipients.length > 1 && <span>等 {recipients.length} 人</span>}
+            <ChevronDown size={14}/>
+          </summary>
+          <dl>
+            {[
+              ['发件人', email.from_email], ['收件人', email.to_email],
+              ['抄送', email.cc_email], ['收件账号', email.account_name],
+            ].filter(([, value]) => value).map(([label, value]) =>
+              <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
+        </details>
       </div>
 
-      {email.to_email && (
-        <div className={styles.detailRecipients}>
-          <span className={styles.detailLabel}>收件人：</span>
-          <span>{email.to_email}</span>
-          {email.cc_email && (
-            <>
-              <span className={styles.detailLabel}>抄送：</span>
-              <span>{email.cc_email}</span>
-            </>
-          )}
+      {attachments.length > 0 && (
+        <div className={styles.attachments} role="group" aria-label={`附件，共 ${attachments.length} 个`}>
+          {attachments.map((att, i) => {
+            const name = att.filename || att.name || '未命名附件'
+            const busy = downloadingIndex === i
+            return <button key={i} className={styles.attachment} aria-label={`下载 ${name}`}
+              disabled={downloadingIndex !== -1} aria-busy={busy} onClick={() => handleDownloadAttachment(i, name)}>
+              <FileText/>
+              <span>
+                <span className={styles.filename}>{name}</span>
+                {att.size > 0 && <small>{formatFileSize(att.size)}</small>}
+              </span>
+              {busy ? <LoaderCircle className={styles.spinner} size={16}/> : <Download size={16}/>}
+            </button>
+          })}
         </div>
       )}
 
-      {Array.isArray(email.attachments) && email.attachments.length > 0 && (
-        <div className={styles.detailAttachments}>
-          <div className={styles.detailLabel}>
-            <Icon name="attach" size={13} /> 附件 ({email.attachments.length})
-          </div>
-          <div className={styles.attachmentList}>
-            {email.attachments.map((att, i) => {
-              const name = att.filename || att.name || 'attachment';
-              return (
-                <div
-                  key={i}
-                  className={`${styles.attachmentItem} ${downloadingIndex === i ? styles.attachmentDownloading : ''}`}
-                  onClick={() => handleDownloadAttachment(i, name)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      handleDownloadAttachment(i, name);
-                    }
-                  }}
-                  aria-label={`下载 ${name}`}
-                >
-                  <Icon name="download" size={14} />
-                  <span className={styles.attachmentName}>{name}</span>
-                  {att.size && (
-                    <span className={styles.attachmentSize}>
-                      {formatFileSize(att.size)}
-                    </span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      <button className="action tinted" data-tooltip="AI 摘要" data-tip-detail="提取这封邮件的要点和待办事项。" onClick={summarize}><Sparkles/>AI 摘要</button>
-      <div className={styles.detailBody}>
+      <div className={styles.body}>
         {email.body_html ? (
-          <HtmlPreview
-            html={email.body_html}
-            openWebLinks
-            minHeight={400}
-            title="邮件正文"
-          />
+          <HtmlPreview html={email.body_html} openWebLinks fitToWidth mailReader minHeight={1} title="邮件正文"/>
         ) : (
-          <pre className={styles.detailText}>{email.body_text || '(无内容)'}</pre>
+          <pre className={styles.text}>{email.body_text || '(无内容)'}</pre>
         )}
       </div>
     </div>
-  );
+  )
 }
 
 /* ---------- 工具函数 ---------- */

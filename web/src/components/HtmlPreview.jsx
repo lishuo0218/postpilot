@@ -4,7 +4,7 @@
  * 所有邮件/模板 HTML 预览场景共用此组件：
  * - iframe srcDoc 隔离渲染，避免被应用样式污染
  * - 自动高度自适应（无内部滚动）：监听 load + 内容变化 + 窗口 resize
- * - 完全忠于浏览器直接打开的效果（不注入暗色/宽度限制）
+ * - 收件阅读模式只为没有自定义配色的邮件提供深色样式
  * - 可选缩放（transform: scale）
  * - 可选 fitToWidth：内容自然宽度超过容器时自动等比缩小，避免横向滚动条
  *
@@ -13,6 +13,7 @@
  * @param {number} [props.scale=1] 缩放比例（0.5 ~ 2）
  * @param {boolean} [props.fitToWidth=false] 内容超宽时自动等比缩小适应容器宽度
  * @param {boolean} [props.highlightVars=false] 是否高亮未替换的 {{var}}
+ * @param {boolean} [props.mailReader=false] 使用收件箱阅读样式
  * @param {boolean} [props.openWebLinks=false] 阅读收件时在新标签页打开网页链接
  * @param {number|string} [props.minHeight=200] iframe 最小高度
  * @param {string} [props.className] 外层附加类名
@@ -53,33 +54,39 @@ function handleEmailLink(event) {
   }
 }
 
-/**
- * 测量 iframe 内容的自然宽度（不受 iframe 视口宽度影响）
- *
- * 不能用 scrollWidth：当 iframe 视口被撑大后，内容不再溢出，scrollWidth 会返回视口宽度，
- * 与 scaler/transform 形成死循环导致 scale 持续缩小。
- *
- * 本函数遍历所有元素，用 getBoundingClientRect + scrollX 得到元素在文档坐标系中的
- * 真实位置，取最大 right 值即为内容自然宽度。
- */
-function measureNaturalWidth(doc) {
-  if (!doc || !doc.body) return 0;
-  let maxRight = 0;
-  try {
-    const scrollX = doc.defaultView?.scrollX || 0;
-    const all = doc.body.getElementsByTagName('*');
-    for (let i = 0; i < all.length; i++) {
-      const rect = all[i].getBoundingClientRect();
-      const right = rect.right + scrollX;
-      if (right > maxRight) maxRight = right;
+// 发件人指定了配色时保留原稿，避免深色文字落在深色背景上。
+function styleMessage(doc, html) {
+  const styled = /<(?:style|link)\b|\b(?:bgcolor|color|background|text)\s*=|(?:background(?:-color)?|color)\s*:/i.test(html)
+  const css = doc.createElement('style')
+  css.textContent = `
+    html { overflow: hidden; }
+    :where(body) { overflow-wrap: anywhere; }
+    ${styled ? '' : `
+      html, body { background: var(--paper); color: var(--text); font-size: 15.5px; line-height: 1.8; }
+      a { color: var(--blue); }
+      body > :first-child { margin-top: 0; }
+      body > :last-child { margin-bottom: 0; }
+    `}
+  `
+  doc.head.append(css)
+  // srcdoc 的系统配色可能与用户在邮箱内选择的外观不同。
+  const root = document.documentElement
+  function syncTheme() {
+    const theme = getComputedStyle(root)
+    doc.documentElement.style.colorScheme = theme.colorScheme
+    for (const name of ['--paper', '--text', '--blue']) {
+      doc.documentElement.style.setProperty(name, theme.getPropertyValue(name))
     }
-    const bodyRect = doc.body.getBoundingClientRect();
-    const bodyRight = bodyRect.right + scrollX;
-    if (bodyRight > maxRight) maxRight = bodyRight;
-  } catch {
-    // 忽略
   }
-  return maxRight;
+  const observer = new MutationObserver(syncTheme)
+  if (!styled) {
+    syncTheme()
+    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+  }
+  return () => {
+    observer.disconnect()
+    css.remove()
+  }
 }
 
 /**
@@ -155,6 +162,7 @@ export function HtmlPreview({
   fitToWidth = false,
   highlightVars = false,
   openWebLinks = false,
+  mailReader = false,
   minHeight = 200,
   className = '',
   title = 'HTML 预览',
@@ -169,137 +177,100 @@ export function HtmlPreview({
   // 实际生效的缩放：fitToWidth 模式用动态 fitScale，否则用传入的 scale
   const effectiveScale = fitToWidth ? fitScale : scale;
 
-  // 构造 srcDoc（完全忠于浏览器，不注入暗色/宽度限制）
   const srcDoc = useMemo(
     () => buildEmailDocument(html, { highlightVars }),
     [html, highlightVars]
   );
 
-  useEffect(() => {
-    const iframe = iframeRef.current;
-    if (!openWebLinks || !iframe) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const bindLinks = () => {
-      const doc = iframe.contentDocument;
-      if (doc?.URL !== 'about:srcdoc') return;
-      doc.addEventListener('click', handleEmailLink, { signal });
-      doc.addEventListener('auxclick', handleEmailLink, { signal });
-    };
-    // 正文可能在远程图片加载完成前就可点击，先绑定一次，再于 load 时兜底。
-    const frame = requestAnimationFrame(bindLinks);
-    iframe.addEventListener('load', bindLinks, { signal });
-    return () => {
-      cancelAnimationFrame(frame);
-      controller.abort();
-    };
-  }, [openWebLinks, srcDoc]);
-
-  // 计算并设置 iframe 高度（fitToWidth 模式下同时计算宽度缩放）
+  // 每次都从可用宽度重新排版，再缩小仍然溢出的固定宽度模板。
+  // 临时收起旧高度，否则 scrollHeight 至少等于旧视口，拉宽分栏后会留下空白。
   const syncHeight = useCallback(() => {
-    const iframe = iframeRef.current;
-    if (!iframe) return;
+    const iframe = iframeRef.current
+    const doc = iframe?.contentDocument
+    const available = wrapRef.current?.getBoundingClientRect().width
+    if (!available || !doc?.body || doc.URL !== 'about:srcdoc') return
+    const previous = iframe.style.cssText
     try {
-      const doc = iframe.contentDocument;
-      if (!doc) return;
-      const h = Math.max(
-        doc.documentElement.scrollHeight,
-        doc.body.scrollHeight,
-        typeof minHeight === 'number' ? minHeight : 0
-      );
-      setFrameHeight(h);
-
-      // fitToWidth 模式：测量内容自然宽度并计算缩放比例
+      iframe.style.height = '1px'
       if (fitToWidth) {
-        // 使用外层容器宽度作为基准（wrap 不受 scaler/transform 影响）
-        const containerWidth = wrapRef.current?.clientWidth || 0;
-        if (containerWidth > 0) {
-          // 用遍历元素方式测量真实自然宽度，避免 scrollWidth 受视口影响导致死循环
-          const naturalWidth = measureNaturalWidth(doc);
-          if (naturalWidth > containerWidth) {
-            setFitScale(Math.min(1, containerWidth / naturalWidth));
-          } else {
-            setFitScale(1);
-          }
-        }
+        iframe.style.width = available + 'px'
+        const overflow = Math.max(doc.documentElement.scrollWidth, doc.body.scrollWidth)
+        const needed = overflow > Math.round(available) ? overflow : available
+        if (needed > available) iframe.style.width = needed + 'px'
+        setFitScale(available / needed)
       }
-    } catch {
-      // 跨域或尚未就绪，忽略
+      setFrameHeight(Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight,
+        typeof minHeight === 'number' ? minHeight : 0))
+    } finally {
+      iframe.style.cssText = previous
     }
-  }, [minHeight, fitToWidth]);
+  }, [minHeight, fitToWidth])
 
-  // iframe 加载完成：绑定内部 MutationObserver + 初次同步高度
-  const handleLoad = useCallback(() => {
-    syncHeight();
-    onLoad?.();
-    const iframe = iframeRef.current;
-    if (!iframe) return;
-    try {
-      const doc = iframe.contentDocument;
-      if (!doc) return;
-      // 监听内容变化重新计算高度
-      const mo = new MutationObserver(() => syncHeight());
-      mo.observe(doc.body, { childList: true, subtree: true, attributes: true });
-      // 监听内部图片加载（图片加载完成后高度可能变化）
-      doc.querySelectorAll('img').forEach((img) => {
-        if (!img.complete) {
-          img.addEventListener('load', syncHeight);
-          img.addEventListener('error', syncHeight);
-        }
-      });
-      // 存储 observer 以便清理
-      iframe._mo = mo;
-
-      // iframe 高度等于内容高度（自身不滚动），滚轮事件会被 iframe 吞掉。
-      // 把滚轮位移转发给外层滚动容器（侧栏 / 弹窗 / 页面）。
-      const onWheel = (e) => {
-        try {
-          const delta =
-            e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
-          if (hasInnerScrollableTarget(e.target, doc, delta)) return;
-          if (scrollOuterContainers(iframe, delta)) e.preventDefault();
-        } catch {
-          // 忽略
-        }
-      };
-      doc.addEventListener('wheel', onWheel, { passive: false });
-      iframe._wheel = onWheel;
-    } catch {
-      // 忽略
+  useEffect(() => {
+    const iframe = iframeRef.current
+    const wrap = wrapRef.current
+    const controller = new AbortController()
+    const { signal } = controller
+    let current, frame, lastWidth, clearStyles
+    const schedule = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(syncHeight)
     }
-  }, [syncHeight, onLoad]);
+    const mutations = new MutationObserver(schedule)
+    const resize = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        if (entry.target === wrap) {
+          if (entry.contentRect.width === lastWidth) continue
+          lastWidth = entry.contentRect.width
+        }
+        schedule()
+      }
+    })
+    resize.observe(wrap)
 
-  // 窗口 resize 时重新计算
-  useEffect(() => {
-    const onResize = () => syncHeight();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [syncHeight]);
+    // 不等待远程图片全部下载完成，先让正文和链接可用。
+    function bindDocument() {
+      const doc = iframe.contentDocument
+      if (!doc?.body || doc.URL !== 'about:srcdoc') return
+      schedule()
+      if (current === doc) return
+      current = doc
+      clearStyles?.()
+      if (mailReader) clearStyles = styleMessage(doc, html)
+      if (openWebLinks) {
+        doc.addEventListener('click', handleEmailLink, { signal })
+        doc.addEventListener('auxclick', handleEmailLink, { signal })
+      }
+      mutations.observe(doc.body, { childList: true, subtree: true, attributes: true })
+      resize.observe(doc.body)
+      doc.addEventListener('load', schedule, { capture: true, signal })
+      doc.addEventListener('error', schedule, { capture: true, signal })
+      doc.fonts?.addEventListener('loadingdone', schedule, { signal })
+      doc.addEventListener('wheel', e => {
+        if (e.ctrlKey || !e.deltaY) return
+        const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY
+        if (hasInnerScrollableTarget(e.target, doc, delta)) return
+        if (scrollOuterContainers(iframe, delta)) e.preventDefault()
+      }, { passive: false, signal })
+    }
 
-  // html 变化后下一帧重新同步高度（srcDoc 已变，等 load 触发，但兜底）
-  useEffect(() => {
-    const id = requestAnimationFrame(syncHeight);
-    return () => cancelAnimationFrame(id);
-  }, [srcDoc, syncHeight]);
-
-  // 清理 MutationObserver / 滚轮监听
-  useEffect(() => {
-    const iframe = iframeRef.current;
+    // srcdoc 可能在首帧后才替换 about:blank，load 又可能被慢图片阻塞。
+    let initial, attempts = 0
+    function waitForDocument() {
+      bindDocument()
+      if (!current && ++attempts < 60) initial = requestAnimationFrame(waitForDocument)
+    }
+    initial = requestAnimationFrame(waitForDocument)
+    iframe.addEventListener('load', bindDocument, { signal })
     return () => {
-      if (iframe?._mo) {
-        iframe._mo.disconnect();
-        iframe._mo = null;
-      }
-      if (iframe?._wheel) {
-        try {
-          iframe.contentDocument?.removeEventListener('wheel', iframe._wheel);
-        } catch {
-          // iframe 文档已卸载，忽略
-        }
-        iframe._wheel = null;
-      }
-    };
-  }, []);
+      cancelAnimationFrame(initial)
+      cancelAnimationFrame(frame)
+      controller.abort()
+      clearStyles?.()
+      mutations.disconnect()
+      resize.disconnect()
+    }
+  }, [html, srcDoc, syncHeight, openWebLinks, mailReader])
 
   // 缩放后的实际高度
   const scaledHeight = frameHeight * effectiveScale;
@@ -316,12 +287,14 @@ export function HtmlPreview({
       >
         <iframe
           ref={iframeRef}
+          title={title}
           aria-label={title}
+          scrolling={mailReader ? 'no' : undefined}
           srcDoc={srcDoc}
           className={styles.iframe}
           style={{ height: frameHeight, minHeight: typeof minHeight === 'number' ? minHeight : undefined }}
           sandbox="allow-same-origin"
-          onLoad={handleLoad}
+          onLoad={() => onLoad?.()}
         />
       </div>
     </div>

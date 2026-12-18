@@ -36,12 +36,9 @@ input[type=checkbox],input[type=radio] { accent-color:var(--primary); cursor:poi
 .live-mail .mail-link .dot { left:29px }
 .live-mail .mail-row input { width:14px; height:14px; flex:none; align-self:center; margin:0 }
 .live-mail .mail-row+.mail-row:before { left:86px }
-.live-mail .reader { padding-bottom:60px }
 .list-filters { display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line); min-height:48px; padding:5px 15px 5px 10px }
 .list-filters select { background:var(--soft); font-size:13px; border:0; color:var(--muted); border-radius:8px; height:32px; padding:0 10px; max-width:55% }
 .query-chip { display:block; overflow-wrap:anywhere; margin:8px; padding:5px 10px; background:var(--tint); color:var(--blue); border-radius:9px }
-.live-mail .reply-bar { flex-wrap:wrap; gap:6px }
-.live-mail .reader .reply-bar button { padding-inline:9px; font-size:13px }
 .write-layer { display:flex; position:fixed; z-index:350; inset:0; background:#10203840 }
 .minimized.action { z-index:140 }
 .draft-line { display:flex; gap:10px; padding:16px; border-bottom:1px solid var(--line); align-items:center }
