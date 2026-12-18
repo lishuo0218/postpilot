@@ -1,178 +1,178 @@
-# PostPilot
+<p align="center">
+  <img src="web/public/favicon.svg" width="112" alt="PostPilot Logo">
+</p>
 
-自建的个人邮件系统：除常规收发之外，内置一个能真正「替你操作邮箱」的 AI 助手——在网页里说一句话，模型通过 OpenAI Function Calling 真实调用 22 个业务工具，并把每一步执行过程实时展示出来。
+<h1 align="center">PostPilot</h1>
 
-- 在线演示：<https://post.lishuo.top>
-- 代码仓库：<https://atomgit.com/li_shuo/postoffice>
-- 相关文档：[部署](docs/deploy.md) · [数据库](docs/database.md) · [服务 API](docs/service-api.md)
+<p align="center">自托管的多账号邮件客户端，内置 AI 助手，帮你查找邮件、提取待办和起草回复。</p>
 
-## 功能特性
+<p align="center">
+  <a href="https://post.lishuo.top">访问站点</a> ·
+  <a href="#使用场景">使用场景</a> ·
+  <a href="#部署指南">部署指南</a> ·
+  <a href="#开发指南">开发指南</a> ·
+  <a href="docs/service-api.md">服务 API</a>
+</p>
 
-**工作台与收件箱**
+PostPilot 通过 IMAP 收取现有邮箱的来信，通过 SMTP 发信。你可以把工作邮箱和个人邮箱接到同一个收件箱，按账号筛选，或直接问助手「今天哪些邮件需要我回复，最晚几点？」。
 
-- 登录后进入工作台，点击「生成完整简报」调用 AI 助手。用 Ctrl + K 或 ⌘ + K 搜索邮件与联系人。
-- 收件箱支持单栏和分栏阅读。可将邮件加入待办、生成摘要、起草回复，或从通讯录和模板直接写信。
-- 点击左下角账号切换浅色、深色或跟随系统。手机端从顶部菜单进入账号设置。
-- 星标和待办按账号保存在当前浏览器。草稿在关闭写信窗口或最小化时保存到当前标签页，刷新后需重新添加附件。
+访问在线站点需要统一登录和管理员审批。以下截图来自实际界面，账号、邮件、待办和 AI 回复均为虚构示例。
 
-**邮件业务**
+![PostPilot 工作台展示今日简报、最近邮件、关联待办和写信快捷入口](docs/screenshots/dashboard.png)
 
-- 多 SMTP 账号发信、HTML 模板编辑（CodeMirror）、附件、发送记录与打开追踪
-- IMAP 收件箱实时同步，新邮件经 WebSocket 推送到页面；邮件详情/原文/已读状态回写
-- 节日祝福、定时发送、自动转发、企业微信推送
-- 联系人管理、通讯录分组
-- 个人知识库：沉淀写作偏好、常用语、收件人关系，作为 AI 的长期记忆
+## 使用场景
 
-**AI 助手**
+### 从待办回到原邮件
 
-- 网页端对话，一句话驱动 22 个工具（邮件查询/搜索/详情/原文、已读、删除、发送、转发、智能回复、邮件分析、今日摘要、未读数、系统状态、通讯录搜索、时间、计算、天气、联网搜索、提醒增删查、澄清提问）
-- 自研 ReAct 循环，SSE 实时展示每次工具调用的名称、参数、结果与状态
-- 危险操作保护：删除、转发、发送邮件均需用户确认，由服务端强制校验（模型传入的确认标记不生效，需用户下一条消息为明确确认且操作参数一致），防止邮件正文中的提示注入诱导执行
-- 需求澄清：AI 需求不明确时主动调用提问工具向用户澄清（网页端渲染为带选项的提问卡片，企业微信端回复编号即可作答），写信前先确认需求、禁止猜测关键事实
-- 支持任意 OpenAI 兼容接口（DeepSeek / 通义千问 / 智谱等），API Key 加密存储于数据库
+在工作台点击「确认工作坊开场时间」，收件箱就会打开关联邮件。你可以对照议程下载附件、回复发件人，或点「AI 摘要」提取截止时间。用 `Ctrl + K` 或 `⌘ + K` 可以搜索邮件和联系人。
 
-**账号与安全**
+![收件箱分栏显示邮件列表、工作坊议程、附件和回复操作](docs/screenshots/inbox.png)
 
-- 多用户白名单审批制：用户经 OIDC 统一认证登录，首次登录自动登记为「待审批」，由管理员批准后方可进入；支持拒绝/封禁
-- JWT 会话（含 Back-Channel Logout 注销）、CSRF 防护、接口限流、参数校验；管理员身份固定为 user 1，不依赖认证中心下发的角色声明
-- 密钥（JWT/加密/AI Key/SMTP 密码）全部加密存储，`.env` 不入库
-- 面向机器调用的服务 API（Token 鉴权），可供其他系统代发邮件、查询收件箱
+企业微信的新邮件通知也会打开收件箱中的对应邮件。旧版 `/email-view` 和 `/email-view.html` 链接仍可使用。未登录时，系统会先引导登录，再返回目标邮件。只有邮件所属账号可查看正文。
 
-## 架构
+### 让助手起草回复
 
-```mermaid
-flowchart LR
-    subgraph client[浏览器]
-        UI[React 19 SPA]
-    end
-    subgraph server[Node.js / Express]
-        API[REST API + SSE]
-        WS[WebSocket 推送]
-        AGENT[ReAct Agent 循环<br/>22 个工具]
-    end
-    subgraph external[外部服务]
-        SMTP[SMTP 发信]
-        IMAP[IMAP 收信]
-        OIDC[OIDC 统一认证]
-        LLM[OpenAI 兼容大模型]
-        WECOM[企业微信]
-    end
-    DB[(MySQL 8)]
+> 找一下周予安发来的工作坊议程，帮我起草回信，确认开场 20 分钟够用。
 
-    UI -- HTTPS / API --> API
-    API -- 工具调用 --> LLM
-    AGENT -- Function Calling --> LLM
-    API -- Nodemailer --> SMTP
-    API -- ImapFlow --> IMAP
-    API -- 授权码登录 --> OIDC
-    API -- 推送 --> WECOM
-    server --> DB
-    WS -- 新邮件实时通知 --> UI
-    API -- SSE 工具执行过程 --> UI
-```
+助手会显示搜索和读取邮件的执行过程。展开每一步可以检查工具参数和结果。点击「放入写信窗口」后，可以继续编辑草稿、核对收件人和添加附件。
 
-## 技术栈
+![AI 助手展示搜索邮件、查看邮件详情两个步骤和可编辑的回信草稿](docs/screenshots/assistant.png)
 
-| 层 | 选型 |
+通过助手发送、转发或删除邮件时，服务端会等待你在下一条消息中明确确认。待确认操作有效期为 5 分钟，工具和操作参数必须与上次请求一致。
+
+### 其他常用功能
+
+| 场景 | 操作 |
 | --- | --- |
-| 后端 | Node.js 18+、Express 4、MySQL 8（mysql2）、Nodemailer、ImapFlow |
-| 前端 | React 19、Vite 8、React Router 7（构建产物由 Express 静态托管） |
-| AI | OpenAI Function Calling + 自研 ReAct 循环，SSE 流式输出 |
-| 实时 | SSE（AI 流式与工具过程）、WebSocket（收件箱推送） |
-| 安全 | Helmet、CSRF、JWT、TOTP 2FA、限流、参数校验、密钥加密存储 |
-| 部署 | PM2 + Nginx，见 [docs/deploy.md](docs/deploy.md) |
+| 集中处理来信 | 按邮箱或未读状态筛选，切换单栏与分栏阅读，批量标记已读或删除。 |
+| 重复发送相似内容 | 给联系人分组，使用 HTML 模板，安排定时发送或节日祝福，在「已发送」查看记录与打开情况。 |
+| 保持写作习惯 | 在「知识库」保存常用措辞、写作偏好和联系人背景，供 AI 写信时参考。 |
+| 跟进重要邮件 | 设置自动转发、企业微信通知，或让助手安排提醒。 |
+| 接入其他应用 | 在「API 令牌」创建令牌，通过服务 API 发信、查询发件账号、创建或读取模板。 |
 
-## 快速开始
+**数据保存范围**　星标和待办按账号保存在当前浏览器。草稿保存在当前标签页，刷新后需要重新添加附件，关闭标签页或退出登录会清除草稿。网页助手的对话在刷新后清空。
 
-环境要求：Node.js 18+（开发使用 Node 22）、MySQL 5.7/8.0。
+## 部署指南
 
-```bat
+下列命令适用于 Linux 或 macOS。克隆项目后，在仓库根目录执行后续命令。准备 Node.js 22.12 或更高版本、npm、MySQL 8 和 OpenSSL。前端也支持 Node.js 20.19 及以上的 20.x 版本。
+
+部署前先确认两个条件。
+
+- **服务启动需要证书。** 后端启动时同时创建 HTTP 和本地 HTTPS 服务，即使只使用网页端，也要准备 `certs/` 下的三份 PEM 文件。
+- **网页登录依赖 OIDC。** 需要能注册客户端的认证中心，用户的 `sub` 应为稳定、唯一的正整数。系统预先批准 `sub=1` 并将其作为管理员，请确认该标识属于预期的管理员账号。
+
+### 1. 安装依赖并建库
+
+```bash
 git clone https://atomgit.com/li_shuo/postoffice.git
 cd postoffice
-npm install
-copy .env.example .env
+npm ci
+npm --prefix web ci
+cp .env.example .env
 ```
 
-登录 MySQL 创建数据库（数据表首次启动时自动创建）：
+在 MySQL 中执行以下语句，并为应用账号授予该库的建表、修改表结构和读写权限。首次启动会自动初始化数据表。
 
 ```sql
 CREATE DATABASE post_office DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-编辑 `.env`，至少填写数据库连接与安全密钥：
+### 2. 配置环境变量和登录
 
-```ini
-DB_HOST=localhost
-DB_PORT=3306
-DB_USER=root
-DB_PASSWORD=你的数据库密码
-DB_NAME=post_office
+编辑刚复制的 `.env`，把密钥生成命令的输出填入对应变量。用不到的 `SSO_API_KEY` 和 `WECOM_CALLBACK_*` 可留空，移除模板中的示例值。[环境变量模板](.env.example)
 
-JWT_SECRET=随机字符串        # openssl rand -base64 32
-ENCRYPTION_KEY=32位十六进制   # openssl rand -hex 16
-PORT=2269
+| 变量 | 用途与取值 |
+| --- | --- |
+| `DB_HOST`、`DB_PORT`、`DB_NAME`、`DB_USER`、`DB_PASSWORD` | MySQL 连接参数，默认端口为 `3306`，示例库名为 `post_office`。 |
+| `JWT_SECRET` | 会话签名密钥，用 `openssl rand -base64 32` 生成。 |
+| `ENCRYPTION_KEY` | 加密邮箱密码和模型密钥，用 `openssl rand -hex 16` 生成 32 个 ASCII 字符。迁移数据时需保留此密钥。 |
+| `AUTH_SERVICE_URL`、`OIDC_ISSUER` | 认证中心地址和令牌签发者地址。代码从签发者地址拼接 `/auth`、`/token`、`/jwks`。 |
+| `OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET` | 认证中心为 PostPilot 分配的客户端凭据。 |
+| `TRACKING_BASE_URL` | 浏览器可访问的站点根地址，如 `https://mail.example.com`，用于邮件追踪和通知链接。 |
+| `PORT`、`HTTPS_PORT` | 本机 Web 服务和服务间 HTTPS 接口，分别默认监听 `127.0.0.1:2269` 和 `127.0.0.1:2270`。 |
+
+**换用自己的域名时**，在 [登录路由](server/routes/auth.js) 中将 `OIDC_REDIRECT_URI` 改为实际回调地址，如 `https://mail.example.com/api/auth/oidc/callback`，并在认证中心登记完全相同的地址。同步更新登出回跳地址。如果认证中心的端点路径不同，还需对照该文件调整授权、换取令牌、公钥获取和统一登出路径。
+
+### 3. 准备证书并启动
+
+将服务端私钥、证书链和 CA 证书分别放在以下位置。确保运行应用的账号有权读取私钥。已有单独的服务端证书和中间证书时，按服务端证书在前、中间证书在后的顺序拼接成 `server-fullchain.pem`。[证书说明](certs/README.md)
+
+```text
+certs/
+├── server-key.pem
+├── server-fullchain.pem
+└── ca-cert.pem
 ```
 
-构建前端并启动：
-
-```bat
-cd web
-npm install
-npm run build   :: 产物输出到 ../public/
-cd ..
+```bash
+npm --prefix web run build
 npm start
 ```
 
-浏览器访问 <http://localhost:2269>。登录走 OIDC 授权码流程，本地复现需要配置自己的 OIDC 客户端（`.env` 中 `AUTH_SERVICE_URL` / `OIDC_*`）；新用户首次登录进入待审批队列，管理员（user 1）在「用户管理」页批准。
+构建产物写入 `public/`，由 Express 提供。另开终端执行健康检查，正常时响应包含 `"status":"healthy"`。
 
-**AI 配置**：登录后进入「设置 → AI 模型」，填写 API 地址、模型名、API Key，保存后可点「测试连接」。Key 加密后存入 `ai_configs` 表。
-
-**前端开发（可选）**：需要本地调试前端时：
-
-```bat
-cd web
-npm run dev     :: 热更新开发，http://localhost:5173，/api 代理到 2269
+```bash
+curl -fsS http://127.0.0.1:2269/health
 ```
 
-## 演示数据
+生产环境可复制 [PM2 配置示例](ecosystem.config.sample.js)，修改工作目录和日志路径。反向代理将站点请求转发至 HTTP 端口，为 `/ws` 开启 WebSocket 升级，并对 `/api/ai/agent` 关闭响应缓冲，让工具进度及时显示。[PM2 和 Nginx 配置参考](docs/deploy.md)
 
-为避免使用真实邮件，提供虚构数据脚本（发件人均为 `example.com` / `example.edu.cn`，以 `message_id = demo-seed-*` 标记，可重复执行、一键清理）：
+### 4. 接入第一个邮箱
 
-```bat
-node server/scripts/seed-demo.js             :: 预演，只打印将写入的内容
-node server/scripts/seed-demo.js --apply     :: 写入 6 封虚构邮件 + 3 个虚构联系人
-node server/scripts/seed-demo.js --clean --apply  :: 演示后清理
+1. 用管理员账号登录。其他用户首次登录会进入待审批状态，管理员在「用户管理」中批准后即可使用。
+2. 打开「设置 → 邮箱账号 → 添加邮箱」，填写 SMTP 和 IMAP 参数，分别测试发信与收信连接。
+3. 进入收件箱手动同步一次。需要实时收信时，在「同步设置」中开启 IMAP IDLE。
+4. 如需 AI 助手，在「设置 → AI 模型」填写兼容 OpenAI 的 API 地址、模型名和 API Key。选择支持工具调用的模型，保存后测试连接。
+5. 如需新邮件推送，在「设置 → 企业微信」中配置应用并发送测试消息。接收机器人指令还需配置 `.env` 中的 `WECOM_CALLBACK_*`。
+
+## 开发指南
+
+### 架构与代码入口
+
+```mermaid
+flowchart LR
+    UI["React 19 · Vite 8"] -->|HTTP| API["Node.js · Express 4"]
+    API -->|授权码登录| OIDC["OIDC 认证中心"]
+    API --> DB[("MySQL")]
+    API -->|发信| SMTP["SMTP"]
+    IMAP["IMAP"] -->|IDLE 通知| Sync["邮件同步"]
+    Sync --> DB
+    Sync -->|WebSocket| UI
+    Sync --> WeCom["企业微信"]
+    API --> Agent["AI 助手"]
+    Agent <-->|工具调用| Model["模型 API"]
+    Agent -->|SSE 执行进度| UI
 ```
 
-## 项目结构
+| 修改目标 | 从这里开始 |
+| --- | --- |
+| 页面路由与工作台 | [前端路由](web/src/App.jsx) · [应用布局](web/src/components/AppShell.jsx) · [工作台](web/src/pages/Home.jsx) |
+| 收件箱与新邮件通知 | [阅读界面](web/src/pages/Inbox.jsx) · [收件接口](server/routes/inbox.js) · [IMAP IDLE](server/utils/inboxIdle.js) · [邮件同步](server/utils/inboxSync.js) |
+| 助手工具与执行过程 | [助手界面](web/src/pages/Assistant.jsx) · [SSE 接口](server/routes/ai.js) · [工具定义与执行循环](server/utils/agentEngine.js) |
+| 登录与访问审批 | [OIDC 登录](server/routes/auth.js) · [账号准入](server/utils/userAccess.js) |
+| 后端启动与数据表 | [服务入口](server/app.js) · [初始化脚本](server/config/database.js) · [数据库说明](docs/database.md) |
+| 外部系统集成 | [服务 API 文档](docs/service-api.md) · [接口实现](server/routes/service.js) · [企业微信推送](server/utils/wecomPush.js) |
 
+网页助手通过 `POST /api/ai/agent` 发起对话。要增加工具，在 `agentEngine.js` 的 `TOOLS` 中声明参数，在 `TOOL_HANDLERS` 中实现处理逻辑，并在 `getToolDescription` 中补充界面显示的名称。
+
+### 本地开发
+
+完成上述配置后，在两个终端分别启动后端和前端。Vite 默认监听 `http://localhost:5173`，将 `/api` 和 `/ws` 代理到后端的 `2269` 端口。修改端口时同步调整 [Vite 配置](web/vite.config.js)。
+
+```bash
+# 终端一，启动后端并监听文件变化
+npm run dev
+
+# 终端二，启动前端开发服务器
+npm --prefix web run dev
 ```
-postoffice/
-├─ server/
-│  ├─ app.js                  # 入口：中间件、静态资源、路由挂载
-│  ├─ routes/                 # auth / email / inbox / contacts / ai / knowledge ...
-│  ├─ utils/
-│  │  ├─ agentEngine.js       # ReAct 循环 + 22 个工具定义与处理器
-│  │  ├─ encryption.js        # AI Key / SMTP 密码加密
-│  │  ├─ userAccess.js        # 白名单审批准入
-│  │  └─ inboxSync.js         # IMAP 同步
-│  ├─ middleware/             # auth / csrf / rateLimit / validators
-│  └─ scripts/seed-demo.js    # 虚构演示数据
-├─ web/                       # React + Vite 源码（构建到 ../public）
-├─ public/                    # 前端构建产物（由 web/ 构建生成，已加入 .gitignore）
-├─ docs/                      # 部署、数据库、服务 API 文档
-└─ .env.example               # 环境变量模板（不含真实值）
+
+### 体验演示数据
+
+为测试账号添加至少一个邮箱后，可用 [演示脚本](server/scripts/seed-demo.js) 写入 6 封虚构邮件和 3 个联系人。默认目标用户为 `1`，可在各条命令中追加 `--user-id 目标用户编号`。
+
+```bash
+node server/scripts/seed-demo.js                  # 预览将写入的内容
+node server/scripts/seed-demo.js --apply          # 写入或重建演示数据
+node server/scripts/seed-demo.js --clean --apply  # 清理该用户的演示数据
 ```
-
-关键代码入口：
-
-- Agent 循环与工具定义：[server/utils/agentEngine.js](server/utils/agentEngine.js)（`TOOLS`、`runAgentLoop`）
-- Agent 接口（SSE）：[server/routes/ai.js](server/routes/ai.js)（`POST /api/ai/agent`）
-- AI 助手页面：[web/src/pages/Assistant.jsx](web/src/pages/Assistant.jsx)
-
-## 已知限制
-
-1. 登录依赖 OIDC 统一认证，本地复现需自建 OIDC 客户端；无独立账号密码体系。
-2. AI 助手会话仅保存在页面内存，刷新后丢失，尚未落库。
-3. 星标和待办不跨设备同步。关闭标签页或退出登录会清除当前标签页中的草稿。
-4. `xlsx` 依赖使用远程 tgz 地址，离线环境安装失败时可改用 npm 镜像。
