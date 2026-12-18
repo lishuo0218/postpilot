@@ -3,11 +3,6 @@ const crypto = require('crypto');
 const { pool } = require('../config/database');
 const { encrypt, decrypt } = require('./encryption');
 
-// 消息签名密钥：与 JWT 密钥分离（未配置 SIGN_SECRET 时回退 JWT_SECRET，兼容存量部署），
-// 启动时强校验，禁止弱默认回退（env 缺失时拒绝启动而非静默降级）
-const { getSignSecret } = require('./signSecret');
-const SIGN_SECRET = getSignSecret();
-
 // 重试间隔（分钟）：5分钟、15分钟、30分钟
 const RETRY_INTERVALS_MINUTES = [5, 15, 30];
 const MAX_RETRIES = RETRY_INTERVALS_MINUTES.length;
@@ -177,7 +172,7 @@ function getEmailNotificationSender(email) {
 }
 
 /** 构建兼容微信插件的纯文本通知。 */
-function buildEmailNotificationContent(email, userId, viewUrl = userId && email.id ? generateEmailViewUrl(email.id, userId) : null) {
+function buildEmailNotificationContent(email, viewUrl = email.id ? generateInboxEmailUrl(email.id) : null) {
   const subject = email.subject || '(无主题)';
   const fromStr = getEmailNotificationSender(email);
   const dateStr = email.received_at ? formatDateTime(new Date(email.received_at)) : '';
@@ -228,14 +223,14 @@ function isTextCardUrl(url) {
   }
 }
 
-function buildEmailNotificationMessage(email, userId, mode) {
+function buildEmailNotificationMessage(email, mode) {
   if (mode !== WECOM_MESSAGE_MODES.ENTERPRISE) {
-    return { content: buildEmailNotificationContent(email, userId) };
+    return { content: buildEmailNotificationContent(email) };
   }
 
-  const viewUrl = userId && email.id ? generateEmailViewUrl(email.id, userId) : null;
+  const viewUrl = email.id ? generateInboxEmailUrl(email.id) : null;
   if (!isTextCardUrl(viewUrl)) {
-    const text = buildEmailNotificationContent(email, userId, null);
+    const text = buildEmailNotificationContent(email, null);
     return { content: truncateUtf8(text, WECOM_CONTENT_BYTE_LIMIT, '…') };
   }
 
@@ -262,36 +257,17 @@ function buildEmailNotificationMessage(email, userId, mode) {
 }
 
 /**
- * 生成邮件查看链接（带 HMAC 签名，7 天有效期）
+ * 生成收件箱邮件链接，邮件详情由收件箱登录态和归属校验保护。
  * @param {number} emailId - 邮件ID
- * @param {number} userId - 用户ID
  * @returns {string|null} 完整 URL
  */
-function generateEmailViewUrl(emailId, userId) {
+function generateInboxEmailUrl(emailId) {
   const baseUrl = process.env.TRACKING_BASE_URL || '';
   if (!baseUrl) {
     console.error('未配置 TRACKING_BASE_URL 环境变量，无法生成查看链接');
     return null;
   }
-  const sign = generateEmailViewSign(emailId, userId);
-  return baseUrl + '/email-view?id=' + emailId + '&sign=' + encodeURIComponent(sign);
-}
-
-/**
- * 生成邮件查看链接的签名
- * 签名内容：emailId|userId|expireTimestamp
- * 使用 HMAC-SHA256，密钥为 JWT_SECRET
- * @param {number} emailId - 邮件ID
- * @param {number} userId - 用户ID
- * @returns {string} 签名串（格式：expire.hex）
- */
-function generateEmailViewSign(emailId, userId) {
-  const expire = Date.now() + 7 * 24 * 60 * 60 * 1000; // 7 天
-  const payload = emailId + '|' + userId + '|' + expire;
-  const secret = SIGN_SECRET;
-  const hmac = crypto.createHmac('sha256', secret);
-  hmac.update(payload);
-  return expire + '.' + hmac.digest('hex');
+  return baseUrl.replace(/\/$/, '') + '/inbox?id=' + encodeURIComponent(emailId);
 }
 
 /**
@@ -335,7 +311,7 @@ async function pushInboxEmail(userId, inboxEmailId) {
     corpSecret: corpSecret,
     agentId: settings.wecom_agent_id,
     toUser: settings.wecom_to_user,
-    ...buildEmailNotificationMessage(email, userId, settings.wecom_message_mode)
+    ...buildEmailNotificationMessage(email, settings.wecom_message_mode)
   });
 
   if (result.success) {
@@ -624,7 +600,7 @@ module.exports = {
   sendTestPush,
   truncateUtf8,
   buildEmailNotificationContent,
-  generateEmailViewUrl,
+  generateInboxEmailUrl,
   RETRY_INTERVALS_MINUTES,
   MAX_RETRIES
 };

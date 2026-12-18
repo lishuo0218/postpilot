@@ -27,18 +27,23 @@ const SettingsPage = lazy(() => import('./pages/Settings'));
 const KnowledgePage = lazy(() => import('./pages/Knowledge'));
 const ApiTokensPage = lazy(() => import('./pages/ApiTokens'));
 const UsersPage = lazy(() => import('./pages/Users'));
-const EmailViewPage = lazy(() => import('./pages/EmailView'));
 const FullMessagePage = lazy(() => import('./pages/FullMessage'));
 const DraftsPage = lazy(() => import('./pages/Drafts'));
 
 /**
  * 兼容旧版带 .html 后缀的企业微信推送链接
- * 旧链接 /email-view.html?id=&sign= → /email-view?id=&sign=
  * 旧链接 /full-message.html?id=&uid=&sign= → /full-message?id=&uid=&sign=
  */
 function LegacyRedirect({ to }) {
   const location = useLocation();
   return <Navigate to={{ pathname: to, search: location.search }} replace />;
+}
+
+function LegacyEmailRedirect() {
+  const { search } = useLocation();
+  const id = new URLSearchParams(search).get('id');
+  const inboxSearch = id && /^\d+$/.test(id) ? '?id=' + id : '';
+  return <Navigate to={{ pathname: '/inbox', search: inboxSearch }} replace />;
 }
 
 export default function App() {
@@ -51,6 +56,10 @@ export default function App() {
             <Route path="/full-message" element={<FullMessagePage />} />
             {/* 兼容旧版 /full-message.html 链接，保留 query 参数 */}
             <Route path="/full-message.html" element={<LegacyRedirect to="/full-message" />} />
+
+            {/* 历史邮件通知链接统一进入受保护的收件箱。 */}
+            <Route path="/email-view" element={<LegacyEmailRedirect />} />
+            <Route path="/email-view.html" element={<LegacyEmailRedirect />} />
 
             {/* 受保护路由：需要登录 */}
             <Route
@@ -77,9 +86,6 @@ export default function App() {
               <Route path="knowledge" element={<KnowledgePage />} />
               <Route path="api-tokens" element={<ApiTokensPage />} />
               <Route path="users" element={<UsersPage />} />
-              <Route path="email-view" element={<EmailViewPage />} />
-              {/* 兼容旧版 /email-view.html 链接，保留 query 参数 */}
-              <Route path="email-view.html" element={<LegacyRedirect to="/email-view" />} />
             </Route>
 
             {/* 兜底：未匹配路由返回工作台 */}

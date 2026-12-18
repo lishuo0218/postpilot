@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { pool } = require('../config/database');
 const {
-  getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage, generateEmailViewUrl, pushInboxEmail, buildEmailNotificationContent,
+  getWecomPushSettings, getDecryptedCorpSecret, sendWecomMessage, generateInboxEmailUrl, pushInboxEmail, buildEmailNotificationContent,
   WECOM_MESSAGE_MODES, WECOM_CONTENT_BYTE_LIMIT, truncateUtf8
 } = require('./wecomPush');
 const { decrypt } = require('./encryption');
@@ -864,7 +864,7 @@ ${body.substring(0, 2000)}
   }
 
   // 添加网页查看链接
-  const viewUrl = generateEmailViewUrl(emailId, userId);
+  const viewUrl = generateInboxEmailUrl(emailId);
   if (viewUrl) {
     content += '\n\n🔗 在网页中查看：' + viewUrl;
   }
@@ -937,7 +937,7 @@ async function handleViewOriginal(userId, wechatUserId, args) {
   content += '\n• 回复「转发 邮箱」转发邮件';
 
   // 添加网页查看链接
-  const viewUrl = generateEmailViewUrl(emailId, userId);
+  const viewUrl = generateInboxEmailUrl(emailId);
   if (viewUrl) {
     content += '\n\n🔗 在网页中查看：' + viewUrl;
   }
@@ -1126,7 +1126,7 @@ ${body.substring(0, 2000)}
   content += '\n• 回复「删除」删除邮件';
 
   // 添加网页查看链接
-  const viewUrl = generateEmailViewUrl(emailId, userId);
+  const viewUrl = generateInboxEmailUrl(emailId);
   if (viewUrl) {
     content += '\n\n🔗 在网页中查看：' + viewUrl;
   }
@@ -2082,7 +2082,7 @@ async function analyzeAndPushNewEmail(userId, emailData) {
             pushContent += '\n⚡ 重要程度：高\n';
             pushContent += '请及时处理！回复「邮件 ' + emailData.id + '」查看详情';
             // 添加网页查看链接
-            const viewUrlHigh = generateEmailViewUrl(emailData.id, userId);
+            const viewUrlHigh = generateInboxEmailUrl(emailData.id);
             if (viewUrlHigh) {
               pushContent += '\n\n🔗 在网页中查看：' + viewUrlHigh;
             }
@@ -2096,7 +2096,7 @@ async function analyzeAndPushNewEmail(userId, emailData) {
             pushContent += '\n重要程度：' + importanceLabel + '\n';
             pushContent += '回复「邮件 ' + emailData.id + '」查看详情';
             // 添加网页查看链接
-            const viewUrlMed = generateEmailViewUrl(emailData.id, userId);
+            const viewUrlMed = generateInboxEmailUrl(emailData.id);
             if (viewUrlMed) {
               pushContent += '\n\n🔗 在网页中查看：' + viewUrlMed;
             }
@@ -2111,7 +2111,7 @@ async function analyzeAndPushNewEmail(userId, emailData) {
 
   // AI未配置或分析失败，使用默认推送格式
   if (!pushContent) {
-    pushContent = buildEmailNotificationContent(emailData, userId);
+    pushContent = buildEmailNotificationContent(emailData);
   }
 
   const result = await sendWecomMessage({
