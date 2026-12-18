@@ -9,8 +9,9 @@
 1. 克隆仓库并生成环境变量文件：
 
 ```bash
-git clone https://atomgit.com/li_shuo/postoffice.git
-cd postoffice
+git clone https://github.com/lishuo0218/postpilot.git
+# 国内网络也可使用镜像：git clone https://atomgit.com/li_shuo/postoffice.git postpilot
+cd postpilot
 cp .env.example .env
 ```
 
@@ -55,7 +56,8 @@ curl -fsS http://127.0.0.1:2269/health
 ### 2. 拉取代码并安装依赖
 
 ```bash
-git clone https://atomgit.com/li_shuo/postoffice.git /opt/postpilot
+git clone https://github.com/lishuo0218/postpilot.git /opt/postpilot
+# 国内网络也可使用镜像：git clone https://atomgit.com/li_shuo/postoffice.git /opt/postpilot
 cd /opt/postpilot
 npm ci
 npm run build

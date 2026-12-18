@@ -4,6 +4,14 @@
   "private": true,
   "description": "PostPilot - 自托管多账号 AI 邮件客户端",
   "license": "MIT",
+  "homepage": "https://github.com/lishuo0218/postpilot",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lishuo0218/postpilot.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lishuo0218/postpilot/issues"
+  },
   "engines": {
     "node": ">=20.19.0"
   },

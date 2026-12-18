@@ -76,7 +76,7 @@ The global AI assistant executes multi-step tools (searching emails, reading det
 The repository follows a standard **npm Workspaces Monorepo** layout with `@postpilot/server` and `@postpilot/web` under `apps/`, sharing a single root `package-lock.json`:
 
 ```text
-postoffice/
+postpilot/
 ├── apps/
 │   ├── server/                   # @postpilot/server backend package
 │   │   ├── package.json
@@ -116,8 +116,8 @@ postoffice/
 Out of the box, Docker Compose starts MySQL 8 and PostPilot with `AUTH_MODE=local` and `MTLS_ENABLED=false` — no external OIDC server or TLS certificates required:
 
 ```bash
-git clone https://atomgit.com/li_shuo/postoffice.git
-cd postoffice
+git clone https://github.com/lishuo0218/postpilot.git
+cd postpilot
 cp .env.example .env
 # Replace JWT_SECRET and ENCRYPTION_KEY in .env with strong random values
 docker compose up -d --build
@@ -130,8 +130,8 @@ Open `http://localhost:2269` to initialize your administrator account and get st
 Requires Node.js `>=20.19` (Node `22.x` recommended), npm, and MySQL 8:
 
 ```bash
-git clone https://atomgit.com/li_shuo/postoffice.git
-cd postoffice
+git clone https://github.com/lishuo0218/postpilot.git
+cd postpilot
 npm ci
 cp .env.example .env
 ```

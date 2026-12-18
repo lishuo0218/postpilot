@@ -84,7 +84,7 @@ PostPilot 通过 IMAP 收取现有邮箱的来信，通过 SMTP 发信。你可�
 仓库采用标准的 **npm Workspaces Monorepo** 结构，前后端各自作为独立子包放在 `apps/` 下，共享根目录单一 `package-lock.json`：
 
 ```text
-postoffice/
+postpilot/
 ├── apps/
 │   ├── server/                   # @postpilot/server 后端应用
 │   │   ├── package.json
@@ -124,8 +124,9 @@ postoffice/
 ### 方式 A：Docker Compose 一键体验（推荐）
 
 ```bash
-git clone https://atomgit.com/li_shuo/postoffice.git
-cd postoffice
+git clone https://github.com/lishuo0218/postpilot.git
+# 国内网络也可使用镜像：git clone https://atomgit.com/li_shuo/postoffice.git postpilot
+cd postpilot
 cp .env.example .env
 # 建议将 .env 中的 JWT_SECRET 与 ENCRYPTION_KEY 替换为随机生成值
 docker compose up -d --build
@@ -143,8 +144,9 @@ docker compose up -d --build
 ### 1. 安装依赖并建库
 
 ```bash
-git clone https://atomgit.com/li_shuo/postoffice.git
-cd postoffice
+git clone https://github.com/lishuo0218/postpilot.git
+# 国内网络也可使用镜像：git clone https://atomgit.com/li_shuo/postoffice.git postpilot
+cd postpilot
 npm ci
 cp .env.example .env
 ```
