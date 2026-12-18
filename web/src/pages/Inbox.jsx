@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
-  ChevronDown, ChevronLeft, CirclePlus, Download, FileText, Forward, List, LoaderCircle,
+  BookOpenText, ChevronDown, ChevronLeft, CirclePlus, Download, FileText, Forward, List, LoaderCircle,
   Mail, MailOpen, PanelRight, RefreshCw, Reply, ReplyAll, Settings, Sparkles,
 } from 'lucide-react'
 import { MailRow, StarButton } from '../components/MailRow'
@@ -31,7 +31,10 @@ import {
   forwardEmail,
 } from '../lib/inboxApi';
 import { fetchSmtpConfigs } from '../lib/smtpApi';
+import { ingestEmailAttachment } from '../lib/knowledgeApi';
 import styles from './Inbox.module.css';
+
+const PARSEABLE_ATT_RE = /\.(pdf|docx|xlsx|md|txt|csv|json)$/i;
 
 const PAGE_SIZE = 20;
 
@@ -775,6 +778,7 @@ function ListDivider({ listRef }) {
 function EmailDetail({ email }) {
   const toast = useToast();
   const [downloadingIndex, setDownloadingIndex] = useState(-1);
+  const [ingestingIndex, setIngestingIndex] = useState(-1);
 
   /** 下载附件（内容从 IMAP 服务器实时拉取） */
   const handleDownloadAttachment = useCallback(async (index, name) => {
@@ -786,6 +790,19 @@ function EmailDetail({ email }) {
       toast.error(err.message || '附件下载失败');
     } finally {
       setDownloadingIndex(-1);
+    }
+  }, [email.id, toast]);
+
+  /** AI 解析附件并存入知识库 */
+  const handleSaveAttachmentToKb = useCallback(async (index) => {
+    try {
+      setIngestingIndex(index);
+      const res = await ingestEmailAttachment(email.id, index);
+      toast.success(res.message || '已存入知识库');
+    } catch (err) {
+      toast.error(err.message || '解析存入知识库失败');
+    } finally {
+      setIngestingIndex(-1);
     }
   }, [email.id, toast]);
 
@@ -830,15 +847,35 @@ function EmailDetail({ email }) {
           {attachments.map((att, i) => {
             const name = att.filename || att.name || '未命名附件'
             const busy = downloadingIndex === i
-            return <button key={i} className={styles.attachment} aria-label={`下载 ${name}`}
-              disabled={downloadingIndex !== -1} aria-busy={busy} onClick={() => handleDownloadAttachment(i, name)}>
-              <FileText/>
-              <span>
-                <span className={styles.filename}>{name}</span>
-                {att.size > 0 && <small>{formatFileSize(att.size)}</small>}
-              </span>
-              {busy ? <LoaderCircle className={styles.spinner} size={16}/> : <Download size={16}/>}
-            </button>
+            const ingestBusy = ingestingIndex === i
+            const parseable = PARSEABLE_ATT_RE.test(name)
+            return (
+              <div key={i} className={styles.attachmentGroup}>
+                <button className={styles.attachment} aria-label={`下载 ${name}`}
+                  disabled={downloadingIndex !== -1} aria-busy={busy} onClick={() => handleDownloadAttachment(i, name)}>
+                  <FileText/>
+                  <span>
+                    <span className={styles.filename}>{name}</span>
+                    {att.size > 0 && <small>{formatFileSize(att.size)}</small>}
+                  </span>
+                  {busy ? <LoaderCircle className={styles.spinner} size={16}/> : <Download size={16}/>}
+                </button>
+                {parseable && (
+                  <button
+                    type="button"
+                    className={styles.attachmentKbBtn}
+                    aria-label={`将 ${name} 解析存入知识库`}
+                    data-tooltip="AI 解析存入知识库"
+                    disabled={ingestingIndex !== -1}
+                    aria-busy={ingestBusy}
+                    onClick={() => handleSaveAttachmentToKb(i)}
+                  >
+                    {ingestBusy ? <LoaderCircle className={styles.spinner} size={15}/> : <BookOpenText size={15}/>}
+                    <span>存入知识库</span>
+                  </button>
+                )}
+              </div>
+            )
           })}
         </div>
       )}

@@ -10,6 +10,8 @@ const { decrypt } = require('./encryption');
 const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 const { syncReadStatusToServer, deleteEmailsFromServer } = require('./inboxSync');
 const { forwardInboxEmail } = require('./autoForward');
+const { retrieveKnowledgeContext, searchKnowledgeItems } = require('./knowledgeRetrieval');
+const { enqueueDirectSentEmailLearning, saveExplicitKnowledgeFromAgent } = require('./knowledgeLearner');
 
 // ====== AI 配置 ======
 
@@ -552,6 +554,73 @@ const TOOLS = [
       }
     }
   },
+  // ---- 知识库工具 ----
+  {
+    type: 'function',
+    function: {
+      name: 'search_knowledge',
+      description: '检索个人知识库中的联系人画像、事项脉络、参考资料和常用语。当用户询问某人情况、项目/事项进展、过往约定或参考文档时调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: '检索关键词或问题，如联系人姓名、项目名、文档主题'
+          },
+          module: {
+            type: 'string',
+            enum: ['all', 'contact', 'topic', 'document', 'phrase'],
+            description: '限定检索模块，默认 all'
+          }
+        },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_contact_profile',
+      description: '按姓名或邮箱查看指定联系人的完整知识库画像、沟通偏好及关联事项进展。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: {
+            type: 'string',
+            description: '联系人姓名或邮箱地址'
+          }
+        },
+        required: ['query']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'save_knowledge',
+      description: '当用户明确要求“记住某事”“更新某人偏好”“记录某项目进展/参考资料/常用语”时，将知识写入个人知识库。',
+      parameters: {
+        type: 'object',
+        properties: {
+          target_type: {
+            type: 'string',
+            enum: ['contact', 'topic', 'document', 'phrase'],
+            description: '写入模块：contact(联系人画像)、topic(事项脉络)、document(参考资料)、phrase(常用语)'
+          },
+          title: { type: 'string', description: '标题（事项/资料/常用语标题）' },
+          content: { type: 'string', description: '主要内容、沟通偏好或补充说明' },
+          name: { type: 'string', description: '联系人姓名（contact 时使用）' },
+          email: { type: 'string', description: '联系人邮箱或关联邮箱' },
+          relationship: { type: 'string', description: '联系人关系' },
+          preferred_address: { type: 'string', description: '惯用称呼' },
+          status: { type: 'string', enum: ['active', 'pending', 'archived'], description: '事项状态（topic 时使用）' },
+          commitments: { type: 'array', items: { type: 'string' }, description: '待办约定列表' },
+          tags: { type: 'array', items: { type: 'string' }, description: '标签数组' }
+        },
+        required: ['target_type', 'content']
+      }
+    }
+  },
   // ---- 交互工具：向用户提问 ----
   {
     type: 'function',
@@ -808,6 +877,7 @@ const TOOL_HANDLERS = {
       });
 
       if (result.success) {
+        enqueueDirectSentEmailLearning(userId, { to: resolvedEmail, subject: subject, body: body });
         return { success: true, message: '邮件已成功发送至 ' + resolvedEmail };
       } else {
         return { success: false, error: result.error };
@@ -876,15 +946,25 @@ const TOOL_HANDLERS = {
     }
     if (!body) body = '(无正文)';
 
-    const replyPrompt = '你是一个专业的邮件回复助手。请根据以下邮件内容，生成一封得体的回复邮件。\n\n' +
+    let kbReply = { promptText: '', references: [] };
+    try {
+      kbReply = await retrieveKnowledgeContext(userId, {
+        fromEmail: email.from_email || '',
+        subject: email.subject || '',
+        queryText: body.substring(0, 600)
+      }, { useLlmRerank: false, maxItems: 6, includeProfile: true });
+    } catch (kbErr) {}
+
+    const replyPrompt = '你是一个专业的邮件回复助手。请结合用户的个人档案风格、发件人画像与关联事项脉络，根据以下邮件内容生成一封得体的回复邮件。\n\n' +
+      (kbReply.promptText ? kbReply.promptText + '\n\n' : '') +
       '原邮件信息：\n' +
       '主题：' + (email.subject || '(无主题)') + '\n' +
       '发件人：' + from + '\n' +
       '正文：\n' + body.substring(0, 2000) + '\n\n' +
-      '要求：\n1. 回复内容应针对原邮件的核心内容\n2. 语气专业、礼貌\n3. 如有待办事项，确认收到并说明处理计划\n4. 回复内容简洁明了\n5. 只输出回复正文，不要包含主题行';
+      '要求：\n1. 回复内容应针对原邮件的核心内容\n2. 遵循用户个人写作风格与对该联系人的惯用称呼/沟通偏好\n3. 如有待办事项，确认收到并说明处理计划\n4. 回复内容简洁明了\n5. 只输出回复正文，不要包含主题行';
 
     const replyText = await callAiApi(userId, [
-      { role: 'system', content: '你是一个专业的商务邮件回复助手。请生成得体、专业的邮件回复。只输出回复正文。' },
+      { role: 'system', content: '你是一个专业的商务邮件回复助手。请结合提供的个人知识库记忆，生成得体、贴合用户个人风格的邮件回复。只输出回复正文。' },
       { role: 'user', content: replyPrompt }
     ], { temperature: 0.5, maxTokens: 1000 });
 
@@ -900,6 +980,7 @@ const TOOL_HANDLERS = {
         subject: email.subject ? 'Re: ' + email.subject : 'Re: (无主题)',
         body: replyText
       },
+      references: kbReply.references || [],
       message: 'AI已生成回复建议。如果用户确认发送，请调用 send_email 工具，收件人为 ' + (email.from_email || email.reply_to_email) + '，主题为 ' + (email.subject ? 'Re: ' + email.subject : 'Re: (无主题)') + '，正文为生成的回复内容。'
     };
   },
@@ -1356,6 +1437,88 @@ const TOOL_HANDLERS = {
     }
   },
 
+  // ---- 知识库工具 ----
+
+  async search_knowledge(userId, params) {
+    const query = String((params && params.query) || '').trim();
+    if (!query) {
+      return { success: false, error: '请提供检索关键词' };
+    }
+    const module = (params && params.module) || 'all';
+    const items = await searchKnowledgeItems(userId, { query, module, limit: 8 });
+    return {
+      success: true,
+      query,
+      count: items.length,
+      items
+    };
+  },
+
+  async get_contact_profile(userId, params) {
+    const query = String((params && params.query) || '').trim();
+    if (!query) {
+      return { success: false, error: '请提供联系人姓名或邮箱' };
+    }
+    const kw = '%' + query.replace(/[\\%_]/g, (m) => '\\' + m) + '%';
+    const [contacts] = await pool.query(
+      "SELECT * FROM kb_contacts WHERE user_id = ? AND (LOWER(email) LIKE LOWER(?) OR name LIKE ? OR company LIKE ?) ESCAPE '\\\\' ORDER BY interaction_count DESC LIMIT 3",
+      [userId, kw, kw, kw]
+    );
+    if (contacts.length === 0) {
+      return { success: true, found: false, message: '知识库中暂无「' + query + '」的联系人画像', items: [] };
+    }
+
+    const emailList = contacts.map((c) => String(c.email || '').toLowerCase()).filter(Boolean);
+    const topics = await searchKnowledgeItems(userId, {
+      query: [query, ...emailList].join(' '),
+      module: 'topic',
+      limit: 5
+    });
+
+    const items = contacts.map((c) => ({
+      key: 'contact:' + c.id,
+      module: 'contact',
+      moduleLabel: '联系人画像',
+      id: c.id,
+      title: (c.name || c.email) + (c.name && c.email ? ` (${c.email})` : ''),
+      snippet: [c.relationship, c.preferred_address, c.communication_pref, c.manual_notes, c.ai_summary].filter(Boolean).join('；').slice(0, 140),
+      profile: {
+        name: c.name,
+        email: c.email,
+        company: c.company,
+        title: c.title,
+        relationship: c.relationship,
+        preferred_address: c.preferred_address,
+        communication_pref: c.communication_pref,
+        manual_notes: c.manual_notes,
+        ai_summary: c.ai_summary,
+        interaction_count: c.interaction_count
+      }
+    }));
+
+    return {
+      success: true,
+      found: true,
+      contacts: items.map((i) => i.profile),
+      related_topics: topics,
+      items: [...items, ...topics]
+    };
+  },
+
+  async save_knowledge(userId, params) {
+    if (!params || !params.target_type || !params.content) {
+      return { success: false, error: '请指定写入类型和内容' };
+    }
+    const res = await saveExplicitKnowledgeFromAgent(userId, params);
+    const total = ((res && res.added && res.added.length) || 0) + ((res && res.updated && res.updated.length) || 0);
+    return {
+      success: true,
+      message: total > 0 ? '已写入个人知识库（新增/更新 ' + total + ' 项）' : '已记录到个人知识库',
+      added: (res && res.added) || [],
+      updated: (res && res.updated) || []
+    };
+  },
+
   async ask_user(userId, params) {
     const question = String(params.question || '').trim();
     if (!question) {
@@ -1417,6 +1580,7 @@ function buildSystemPrompt(context) {
 - 信息查询：天气、网页搜索、时间日期
 - 数学计算：执行数学表达式计算
 - 通讯录查询：搜索联系人信息
+- 个人知识库：检索我的个人档案、联系人画像、项目事项进展与参考资料，并根据用户指令直接写入/更新知识库
 - 澄清需求：当需求不明确时，调用 ask_user 工具向用户提问
 
 工作原则：
@@ -1479,6 +1643,11 @@ ${context.wecomMarkdown ? `你的回复会以企业微信 Markdown 消息发送�
   // 添加当前上下文
   if (context.currentEmailId) {
     prompt += '\n[用户当前正在查看邮件ID：' + context.currentEmailId + ']';
+  }
+
+  // 添加自动挂载的个人知识库上下文
+  if (context.knowledgePromptText) {
+    prompt += context.knowledgePromptText;
   }
 
   return prompt;
@@ -1590,10 +1759,54 @@ async function gateDangerousTool(userId, toolName, toolArgs, userConfirmed) {
 async function runAgentLoop(userId, userMessage, context) {
   const aiConfig = await getAiConfig(userId);
   if (!aiConfig) {
-    return { type: 'text', content: '未配置AI，无法使用智能助理功能。请在设置中配置AI。' };
+    return { type: 'text', content: '未配置AI，无法使用智能助理功能。请在设置中配置AI。', references: [] };
   }
 
-  const systemPrompt = buildSystemPrompt(context);
+  // 检索个人知识库记忆，自动注入档案、关联联系人、事项与资料
+  let kbInit = { promptText: '', references: [] };
+  try {
+    const histText = (context.conversationHistory || [])
+      .slice(-4)
+      .map((m) => (m.role === 'user' ? '用户' : '助手') + '：' + String(m.content || '').slice(0, 200))
+      .join('\n');
+    kbInit = await retrieveKnowledgeContext(userId, {
+      queryText: userMessage,
+      dialogText: histText,
+      currentEmailId: context.currentEmailId || null,
+    }, {
+      useLlmRerank: false,
+      maxItems: 6,
+      includeProfile: true,
+    });
+  } catch (kbErr) {
+    console.error('Agent加载知识库失败:', kbErr.message);
+  }
+
+  const usedReferences = [];
+  const refKeys = new Set();
+  const pushReferences = (refs) => {
+    if (!Array.isArray(refs)) return;
+    for (const r of refs) {
+      if (r && r.key && !refKeys.has(r.key)) {
+        refKeys.add(r.key);
+        usedReferences.push({
+          key: r.key,
+          module: r.module,
+          moduleLabel: r.moduleLabel,
+          id: r.id,
+          title: r.title,
+          snippet: r.snippet,
+          sourceEmailId: r.sourceEmailId || null,
+        });
+      }
+    }
+  };
+  pushReferences(kbInit.references);
+
+  const systemPrompt = buildSystemPrompt({
+    ...context,
+    knowledgePromptText: kbInit.promptText || '',
+  });
 
   // 危险操作确认门控：只有本轮用户消息本身是明确确认用语时，才允许执行上一轮待确认的操作；
   // 否则清空待确认集合（用户已转移话题或拒绝）
@@ -1739,9 +1952,18 @@ async function runAgentLoop(userId, userMessage, context) {
           } catch (err) {}
         }
 
+        // 收集工具命中的知识库引用
+        if (toolName === 'smart_reply_email' && result && Array.isArray(result.references)) {
+          pushReferences(result.references);
+          result = { ...result };
+          delete result.references;
+        } else if ((toolName === 'search_knowledge' || toolName === 'get_contact_profile') && result && Array.isArray(result.items)) {
+          pushReferences(result.items);
+        }
+
         // ask_user：问题已送达用户，本轮到此为止，等待用户下一条消息再继续
         if (toolName === 'ask_user' && result && result.success) {
-          return { type: 'ask_user', content: result.text, askUser: result };
+          return { type: 'ask_user', content: result.text, askUser: result, references: usedReferences };
         }
 
         // 将工具结果喂回AI
@@ -1755,12 +1977,12 @@ async function runAgentLoop(userId, userMessage, context) {
     } else {
       // 没有工具调用 - AI已完成回复
       const finalReply = assistantMessage.content || '';
-      return { type: 'text', content: finalReply };
+      return { type: 'text', content: finalReply, references: usedReferences };
     }
   }
 
   // 达到最大迭代次数
-  return { type: 'text', content: '任务较为复杂，已达到最大执行步数。如需继续，请提供更具体的指令。' };
+  return { type: 'text', content: '任务较为复杂，已达到最大执行步数。如需继续，请提供更具体的指令。', references: usedReferences };
 }
 
 /**
@@ -1842,6 +2064,9 @@ function getToolDescription(toolName) {
     'set_reminder': '设置提醒',
     'list_reminders': '查看提醒列表',
     'delete_reminder': '删除提醒',
+    'search_knowledge': '检索个人知识库',
+    'get_contact_profile': '查看联系人画像',
+    'save_knowledge': '写入个人知识库',
     'ask_user': '向用户提问'
   };
   return descMap[toolName] || toolName;

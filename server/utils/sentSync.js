@@ -4,6 +4,7 @@ const { simpleParser } = require('mailparser');
 const { pool } = require('../config/database');
 const { decrypt } = require('./encryption');
 const { assertPublicImapHost } = require('./netGuard');
+const { enqueueSentEmailLearning } = require('./knowledgeLearner');
 
 // 拉取已发送邮件的时间范围（天）
 const SENT_SYNC_RANGE_DAYS = 30;
@@ -149,11 +150,15 @@ async function syncUserSent(userId) {
 
     let totalNew = 0;
     const errors = [];
+    const allNewSentIds = [];
 
     for (const config of configs) {
       try {
         const result = await syncOneAccountSent(userId, config, rangeDays);
         totalNew += result.newCount;
+        if (result.newSentIds && result.newSentIds.length > 0) {
+          allNewSentIds.push.apply(allNewSentIds, result.newSentIds);
+        }
       } catch (err) {
         console.error('账号 ' + config.username + ' 已发送邮件同步失败:', err.message);
         errors.push(config.username + ': ' + err.message);
@@ -164,6 +169,12 @@ async function syncUserSent(userId) {
       'UPDATE sent_sync_settings SET last_sync_at = NOW(), last_sync_status = ?, last_sync_error = ? WHERE user_id = ?',
       [errors.length === configs.length ? 'failed' : 'success', errors.length > 0 ? errors.join('; ') : null, userId]
     );
+
+    if (allNewSentIds.length > 0) {
+      for (const sid of allNewSentIds.slice(-5)) {
+        enqueueSentEmailLearning(userId, { logIds: [sid] });
+      }
+    }
 
     return { syncedAccounts: configs.length, newEmails: totalNew, errors: errors };
   } catch (err) {
@@ -290,6 +301,7 @@ async function syncOneAccountSent(userId, config, rangeDays) {
       }
 
       let newCount = 0;
+      const newSentIds = [];
       const batchSize = 20;
 
       for (let i = 0; i < newUids.length; i += batchSize) {
@@ -318,6 +330,7 @@ async function syncOneAccountSent(userId, config, rangeDays) {
               const stored = await storeSentEmail(userId, config.id, msg, parsed, sentFolder);
               if (stored) {
                 newCount++;
+                if (stored.id && !stored.updated) newSentIds.push(stored.id);
               }
             } catch (parseErr) {
               console.error('解析已发送邮件失败 (uid=' + msg.uid + '):', parseErr.message);
@@ -351,7 +364,7 @@ async function syncOneAccountSent(userId, config, rangeDays) {
         }
       }
 
-      return { newCount: newCount, folder: sentFolder };
+      return { newCount: newCount, folder: sentFolder, newSentIds: newSentIds };
     } finally {
       lock.release();
     }

@@ -10,6 +10,7 @@ const { deleteSentEmailsFromServer } = require('../utils/sentSync');
 const { getRecipientName, extractEmailAddress, isValidEmail } = require('../utils/recipientHelper');
 const { createSmtpTransport, buildFromAddress } = require('../utils/smtpTransport');
 const { authMiddleware } = require('../middleware/auth');
+const { enqueueSentEmailLearning } = require('../utils/knowledgeLearner');
 const {
   embedTrackingPixel,
   stripTrackingPixels,
@@ -372,6 +373,10 @@ router.post('/send', checkUploadSize, upload.array('attachments', 20), async (re
 
       cleanupFiles(req.files);
 
+      if (sent > 0 && logIds.length > 0) {
+        enqueueSentEmailLearning(req.user.id, { logIds, batchId });
+      }
+
       if (failed === 0) {
         res.json({ message: '邮件发送成功', logIds: logIds, batchId: batchId, sent: sent });
       } else if (sent === 0) {
@@ -404,7 +409,7 @@ router.post('/send', checkUploadSize, upload.array('attachments', 20), async (re
       // 发送成功，清理本地附件文件
       cleanupFiles(req.files);
 
-      await pool.query(
+      const [plainRes] = await pool.query(
         'INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, trackable, attachments, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           req.user.id,
@@ -422,6 +427,10 @@ router.post('/send', checkUploadSize, upload.array('attachments', 20), async (re
           info.messageId || null
         ]
       );
+
+      if (plainRes && plainRes.insertId) {
+        enqueueSentEmailLearning(req.user.id, { logIds: [plainRes.insertId] });
+      }
 
       res.json({ message: '邮件发送成功', messageId: info.messageId });
     }

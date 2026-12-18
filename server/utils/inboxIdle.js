@@ -5,6 +5,7 @@ const { handleNewEmailsForward } = require('./autoForward');
 const { handleNewEmailsPush } = require('./wecomPush');
 const { assertPublicImapHost } = require('./netGuard');
 const { ensureUidValidity, fetchAndStoreMessages } = require('./inboxSync');
+const { enqueueInboxEmailsLearning } = require('./knowledgeLearner');
 const EventEmitter = require('events');
 
 // 每个账号的 IDLE 连接：smtpConfigId -> entry
@@ -409,6 +410,8 @@ async function fetchNewEmails(entry, options) {
         handleNewEmailsPush(entry.userId, result.newEmailIds).catch(function (err) {
           console.error(tag + ' 企业微信推送触发失败:', err.message);
         });
+        // 触发知识库异步增量学习
+        enqueueInboxEmailsLearning(entry.userId, result.newEmailIds);
       }
     } else {
       console.log(tag + ' 拉取完成但无新邮件入库');

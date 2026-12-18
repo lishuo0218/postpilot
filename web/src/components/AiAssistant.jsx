@@ -341,6 +341,8 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
   const [uploading, setUploading] = useState(false);
   const [pendingFiles, setPendingFiles] = useState([]); // 待发送的文件
   const [error, setError] = useState('');
+  const [learnNotice, setLearnNotice] = useState(null); // { status: 'learning' | 'done', text: string }
+  const learnTimerRef = useRef(null);
   const abortRef = useRef(null);
   const sendingRef = useRef(false); // 同步发送锁，防双击/重复提交竞态
   // 知识库开关：开启时对话注入个人记忆，对话结束后自动提取记忆（localStorage 持久化，默认开启）
@@ -453,6 +455,7 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
       role: 'assistant',
       thinking: '',
       content: '',
+      references: [],
       result: null,
       streaming: true,
     };
@@ -479,6 +482,16 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
       await aiChatStream(apiMessages, context || {}, {
         signal: controller.signal,
         useKnowledge,
+        onReferences: (references) => {
+          setMessages((prev) => {
+            const next = [...prev];
+            const last = next[next.length - 1];
+            if (last && last.role === 'assistant') {
+              next[next.length - 1] = { ...last, references };
+            }
+            return next;
+          });
+        },
         onThinking: (chunk) => {
           setMessages((prev) => {
             const next = [...prev];
@@ -536,10 +549,26 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
         },
       });
 
-      // 对话成功结束：知识库开启时自动提取记忆写入知识库
-      // 后台执行不阻塞界面，失败静默（不影响对话结果展示）
+      // 对话成功结束：知识库开启时自动提取记忆写入知识库，并给出轻量状态反馈
       if (useKnowledge) {
-        extractMemory(apiMessages).catch(() => {});
+        if (learnTimerRef.current) clearTimeout(learnTimerRef.current);
+        setLearnNotice({ status: 'learning', text: '正在沉淀对话记忆…' });
+        extractMemory(apiMessages)
+          .then((res) => {
+            const total = (res?.added?.length || 0) + (res?.updated?.length || 0);
+            if (total > 0) {
+              setLearnNotice({
+                status: 'done',
+                text: res.summary || `已自动记住 ${total} 条知识`,
+              });
+              learnTimerRef.current = setTimeout(() => setLearnNotice(null), 5000);
+            } else {
+              setLearnNotice(null);
+            }
+          })
+          .catch(() => {
+            setLearnNotice(null);
+          });
       }
     } catch (err) {
       if (err.name === 'AbortError') {
@@ -758,6 +787,27 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
                   {/* AI 消息 */}
                   {msg.role === 'assistant' && (
                     <>
+                      {/* 引用的知识库记忆（透明可展开） */}
+                      {Array.isArray(msg.references) && msg.references.length > 0 && (
+                        <details className={styles.referencesBox}>
+                          <summary className={styles.referencesSummary}>
+                            <Icon name="bookmark" size={12} />
+                            已参考 {msg.references.length} 条知识库记忆
+                          </summary>
+                          <ul className={styles.referencesList}>
+                            {msg.references.map((ref, ri) => (
+                              <li key={ref.key || ri} className={styles.referenceItem}>
+                                <span className={styles.referenceTag}>{ref.moduleLabel}</span>
+                                <span className={styles.referenceTitle}>{ref.title}</span>
+                                {ref.snippet && (
+                                  <span className={styles.referenceSnippet}> — {ref.snippet}</span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+
                       {/* 思考过程（折叠） */}
                       {msg.thinking && (
                         <details className={styles.thinkingBox}>
@@ -827,6 +877,13 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
           </ul>
         )}
       </div>
+
+      {learnNotice && (
+        <div className={styles.learnNotice}>
+          {learnNotice.status === 'learning' ? <Spinner size="sm" /> : <Icon name="check" size={13} />}
+          <span>{learnNotice.text}</span>
+        </div>
+      )}
 
       {error && (
         <div className={styles.error}>

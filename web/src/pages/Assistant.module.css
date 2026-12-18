@@ -411,4 +411,62 @@
 .composer { flex:none; margin:12px auto 22px; width:min(calc(100% - 32px),760px); border:1px solid var(--line); border-radius:16px; padding:12px; background:var(--paper); box-shadow:0 4px 20px #132c5110 }
 .composer:focus-within { border-color:var(--blue) }
 .composer .input { border:0; background:transparent; padding:4px; box-shadow:none; outline:none }
+
+/* ---------- 知识库引用与学习反馈 ---------- */
+.referencesBox {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  font-size: var(--fs-xs);
+}
+.referencesSummary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--primary);
+  font-weight: 600;
+}
+.referencesList {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.referenceItem {
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.referenceTag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--primary-subtle);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+.referenceTitle {
+  font-weight: 600;
+  color: var(--text);
+}
+.referenceSnippet {
+  color: var(--text-tertiary);
+}
+.learnBanner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-subtle);
+  color: var(--primary);
+  font-size: var(--fs-xs);
+}
+
 @container(max-width:440px) { .hint { font-size:11px } .agentAvatar,.avatar { display:none } .agentRow { display:block } .list { padding:14px } .stepRow { flex-wrap:wrap } }

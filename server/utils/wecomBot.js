@@ -9,6 +9,7 @@ const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 const { syncReadStatusToServer, deleteEmailsFromServer } = require('./inboxSync');
 const { forwardInboxEmail } = require('./autoForward');
 const { runAgentLoop, initReminderTable, startReminderChecker } = require('./agentEngine');
+const { enqueueConversationLearning } = require('./knowledgeLearner');
 const { timingSafeEqualStr } = require('./safeCompare');
 
 // 消息签名密钥：与 JWT 密钥分离（未配置 SIGN_SECRET 时回退 JWT_SECRET，兼容存量部署），
@@ -1808,6 +1809,13 @@ async function handleAgentMessage(userId, wechatUserId, content) {
 
       // 发送回复
       await replyToUser(userId, result.content, result.content);
+
+      // 异步提取企微对话中的长期记忆到知识库
+      enqueueConversationLearning(
+        userId,
+        [...agentContext.conversationHistory, { role: 'user', content: content }, { role: 'assistant', content: result.content }],
+        'wecom_chat'
+      );
     }
   } catch (err) {
     console.error('Agent处理失败:', err.message);

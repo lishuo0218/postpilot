@@ -1,4 +1,5 @@
 const mysql = require('mysql2/promise');
+const { initKnowledgeTables, migrateLegacyKnowledgeData } = require('../utils/knowledgeMigration');
 
 const pool = mysql.createPool({
   host: process.env.DB_HOST || 'localhost',
@@ -767,6 +768,10 @@ async function initDatabase() {
       INSERT IGNORE INTO allowed_users (user_id, status, approved_by)
       VALUES (1, 'approved', 1)
     `);
+
+    // ====== 新版全能个人知识库表结构 & 旧版数据平滑迁移 ======
+    await initKnowledgeTables(connection);
+    await migrateLegacyKnowledgeData(connection);
 
     console.log('数据库表初始化完成');
   } finally {

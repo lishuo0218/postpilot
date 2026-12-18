@@ -6,6 +6,7 @@ const { decrypt } = require('./encryption');
 const { assertPublicImapHost } = require('./netGuard');
 const { handleNewEmailsForward } = require('./autoForward');
 const { handleNewEmailsPush } = require('./wecomPush');
+const { enqueueInboxEmailsLearning } = require('./knowledgeLearner');
 
 // 拉取邮件的时间范围（天）
 const SYNC_RANGE_DAYS = 30;
@@ -84,6 +85,8 @@ async function syncUserInbox(userId) {
       handleNewEmailsPush(userId, allNewEmailIds).catch(function (err) {
         console.error('用户 ' + userId + ' 企业微信推送触发失败:', err.message);
       });
+      // 触发知识库异步增量学习
+      enqueueInboxEmailsLearning(userId, allNewEmailIds);
     }
 
     return { syncedAccounts: configs.length, newEmails: totalNew, errors: errors };

@@ -131,18 +131,11 @@ export async function scheduleEmail(payload, scheduledAt, attachments = []) {
  * @returns {Promise<Object>} { added, updated }
  */
 export async function extractMemory(messages) {
-  const res = await fetch('/api/ai/extract-memory', {
+  return api('/api/ai/extract-memory', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'XMLHttpRequest',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messages }),
   });
-  if (!res.ok) {
-    throw new Error('记忆提取失败');
-  }
-  return res.json();
 }
 
 /**
@@ -168,6 +161,7 @@ export async function extractMemory(messages) {
 export async function aiChatStream(messages, context = {}, options = {}) {
   const {
     useKnowledge = true,
+    onReferences,
     onThinking,
     onContent,
     onResult,
@@ -219,6 +213,9 @@ export async function aiChatStream(messages, context = {}, options = {}) {
     }
 
     switch (eventType) {
+      case 'references':
+        if (onReferences && Array.isArray(data.references)) onReferences(data.references);
+        break;
       case 'thinking':
         if (onThinking && data.content) onThinking(data.content);
         break;

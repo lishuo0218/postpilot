@@ -13,6 +13,7 @@ import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { useToast } from '../lib/useToast';
 import { agentChatStream } from '../lib/agentApi';
+import { subscribe } from '../lib/wsClient';
 import styles from './Assistant.module.css';
 
 const EXAMPLES = ['生成今日邮件简报', '查看未读邮件', '整理需要回复的邮件', '列出我的提醒'];
@@ -192,6 +193,7 @@ export default function AssistantPage({ ref, visible }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
+  const [learnToastText, setLearnToastText] = useState('');
   const abortRef = useRef(null);
   const listRef = useRef(null);
 
@@ -282,6 +284,7 @@ export default function AssistantPage({ ref, visible }) {
               ...last,
               content: data.content || '',
               askUser: data.askUser || null,
+              references: Array.isArray(data.references) ? data.references : [],
               pending: false,
               progress: '',
             }));
@@ -320,6 +323,24 @@ export default function AssistantPage({ ref, visible }) {
 
   useImperativeHandle(ref, () => ({ send: handleSend, clear: handleClear }))
   useEffect(() => () => abortRef.current?.abort(), [])
+
+  // 订阅 WebSocket 知识库更新反馈（全局对话沉淀新记忆时给出轻量提示）
+  useEffect(() => {
+    let timer = null;
+    const unsub = subscribe('knowledge_updated', (data) => {
+      if (!data || data.sourceType !== 'agent_chat') return;
+      const total = (data.addedCount || 0) + (data.updatedCount || 0);
+      if (total > 0) {
+        setLearnToastText(`已自动记住 ${total} 条知识到个人知识库`);
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => setLearnToastText(''), 5000);
+      }
+    });
+    return () => {
+      unsub();
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -372,6 +393,26 @@ export default function AssistantPage({ ref, visible }) {
                   <div className={styles.agentBody}>
                     <ToolSteps steps={msg.steps} />
 
+                    {Array.isArray(msg.references) && msg.references.length > 0 && (
+                      <details className={styles.referencesBox}>
+                        <summary className={styles.referencesSummary}>
+                          <Icon name="bookmark" size={13} />
+                          已参考 {msg.references.length} 条知识库记忆
+                        </summary>
+                        <ul className={styles.referencesList}>
+                          {msg.references.map((r, ri) => (
+                            <li key={r.key || ri} className={styles.referenceItem}>
+                              <span className={styles.referenceTag}>{r.moduleLabel}</span>
+                              <span className={styles.referenceTitle}>{r.title}</span>
+                              {r.snippet && (
+                                <span className={styles.referenceSnippet}> — {r.snippet}</span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+
                     {msg.progress && (
                       <div className={styles.progress}>
                         <span className={styles.progressDot} />
@@ -416,6 +457,12 @@ export default function AssistantPage({ ref, visible }) {
         </div>
 
         <div className={styles.composer}>
+          {learnToastText && (
+            <div className={styles.learnBanner}>
+              <Icon name="check" size={13} />
+              <span>{learnToastText}</span>
+            </div>
+          )}
           <textarea
             className={styles.input}
             value={input}

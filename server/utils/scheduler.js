@@ -4,6 +4,7 @@ const { pool } = require('../config/database');
 const { getRecipientName } = require('./recipientHelper');
 const { createSmtpTransport, buildFromAddress } = require('./smtpTransport');
 const { embedTrackingPixel } = require('./tracking');
+const { enqueueSentEmailLearning } = require('./knowledgeLearner');
 
 // 内存中的定时器映射：logId -> timeoutId
 const scheduledTimers = new Map();
@@ -258,6 +259,10 @@ async function executeTask(logId) {
       "UPDATE email_logs SET status = 'success', sent_at = NOW(), error_message = NULL, body_html = ?, message_id = ? WHERE id = ?",
       [log.body_html && log.tracking_id && log.trackable === 1 ? embedTrackingPixel(log.body_html, log.tracking_id) : log.body_html, info.messageId || null, logId]
     );
+
+    if (!String(log.subject || '').startsWith('【节日祝福】')) {
+      enqueueSentEmailLearning(log.user_id, { logIds: [logId] });
+    }
 
     console.log(`定时邮件发送成功: ID=${logId}, messageId=${info.messageId}`);
   } catch (err) {
