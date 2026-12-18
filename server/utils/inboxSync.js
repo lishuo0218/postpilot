@@ -603,29 +603,34 @@ async function deleteEmailsFromServer(userId, emailIds) {
     });
   });
 
-  const deletedIds = [];
+  const startedAt = Date.now();
   const errors = [];
+  const successfulDeleteIds = [];
 
-  for (const configId in byAccount) {
+  // 每个账号并行处理：各账号使用独立 IMAP 连接，串行会让多账号删除耗时叠加。
+  // 单账号内部仍串行执行 UID EXPUNGE（QQ 邮箱批量 UID EXPUNGE 只会删第一封）。
+  await Promise.all(Object.keys(byAccount).map(async function (configId) {
     const group = byAccount[configId];
     const config = group.config;
+    const deletedIds = [];
+    const accountStartAt = Date.now();
     const uidItems = group.items.filter(function (it) { return it.uid; });
     const noUidItems = group.items.filter(function (it) { return !it.uid; });
 
     // 未配置 IMAP 或无 UID 的本地记录：只删本地
     if (!config.imap_host) {
-      deletedIds.push.apply(deletedIds, group.items.map(function (it) { return it.id; }));
-      continue;
+      successfulDeleteIds.push.apply(successfulDeleteIds, group.items.map(function (it) { return it.id; }));
+      return;
     }
-    noUidItems.forEach(function (it) { deletedIds.push(it.id); });
-    if (uidItems.length === 0) continue;
+    noUidItems.forEach(function (it) { successfulDeleteIds.push(it.id); });
+    if (uidItems.length === 0) return;
 
     // SSRF 防护：拒绝连接内网/保留地址（失败按账号记录，不阻断其他账号）
     try {
       await assertPublicImapHost(config.imap_host);
     } catch (guardErr) {
       errors.push(config.username + ': ' + guardErr.message);
-      continue;
+      return;
     }
 
     let client = null;
@@ -639,12 +644,17 @@ async function deleteEmailsFromServer(userId, emailIds) {
           user: config.username,
           pass: password
         },
-        logger: false
+        logger: false,
+        // 删除是 HTTP 请求内的交互操作，连接/无响应不能沿用 imapflow 默认 90s/300s，
+        // 否则会超过 Nginx 反代超时，前端收到 504 而后端其实还在慢慢重试。
+        connectionTimeout: 15000,
+        greetingTimeout: 10000,
+        socketTimeout: 45000
       }, '[SYNC ' + config.username + ']');
 
       await client.connect();
 
-      const lock = await client.getMailboxLock('INBOX');
+      const lock = await client.getMailboxLock('INBOX', { acquireTimeout: 15000 });
       try {
         const DELETE_BATCH_SIZE = 50;
         const idsByUid = new Map();
@@ -699,6 +709,7 @@ async function deleteEmailsFromServer(userId, emailIds) {
       } finally {
         lock.release();
       }
+      console.log('[INBOX DELETE] 账号=' + config.username + ' 请求=' + uidItems.length + ' 成功=' + deletedIds.length + ' 耗时=' + (Date.now() - accountStartAt) + 'ms');
     } catch (err) {
       // 单账号失败不阻断其他账号，与 batchSyncReadStatusToServer 行为保持一致
       console.error('从服务器删除邮件失败 (账号=' + config.username + '):', err.message);
@@ -707,18 +718,25 @@ async function deleteEmailsFromServer(userId, emailIds) {
       // logout 带超时兑底，防止死连接上的 logout 挂起阻塞请求
       if (client) await gracefulLogout(client);
     }
-  }
+
+    // 仅保留该账号删除成功的本地记录
+    if (deletedIds.length > 0) {
+      successfulDeleteIds.push.apply(successfulDeleteIds, deletedIds);
+    }
+  }));
 
   // 删除本地记录（仅限服务器删除成功的账号）
-  if (deletedIds.length > 0) {
-    const delPlaceholders = deletedIds.map(function () { return '?'; }).join(',');
+  if (successfulDeleteIds.length > 0) {
+    const delPlaceholders = successfulDeleteIds.map(function () { return '?'; }).join(',');
     await pool.query(
       'DELETE FROM inbox_emails WHERE id IN (' + delPlaceholders + ') AND user_id = ?',
-      deletedIds.concat([userId])
+      successfulDeleteIds.concat([userId])
     );
   }
 
-  return { deletedCount: deletedIds.length, errors: errors };
+  console.log('[INBOX DELETE] 完成 user=' + userId + ' 请求=' + rows.length + ' 删除=' + successfulDeleteIds.length + ' 警告=' + errors.length + ' 耗时=' + (Date.now() - startedAt) + 'ms');
+
+  return { deletedCount: successfulDeleteIds.length, errors: errors };
 }
 
 module.exports = {

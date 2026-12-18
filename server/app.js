@@ -48,7 +48,7 @@ const { initWebSocket, notifyNewEmail, closeWebSocket } = require('./utils/wsSer
 const securityHeaders = require('./middleware/securityHeaders');
 const corsMiddleware = require('./middleware/cors');
 const csrfMiddleware = require('./middleware/csrf');
-const { globalLimiter, ipBlacklistMiddleware, startBlacklistRefresh } = require('./middleware/rateLimit');
+const { globalLimiter, avatarLimiter, ipBlacklistMiddleware, startBlacklistRefresh } = require('./middleware/rateLimit');
 
 const app = express();
 const PORT = process.env.PORT || 2269;
@@ -82,7 +82,8 @@ app.use(cookieParser());
 // 5. CSRF 防护（状态变更方法校验 X-Requested-With 头 + Origin/Referer 校验）
 app.use(csrfMiddleware);
 
-// 6. 全局限流（SSO回调/发起路径在globalLimiter的skip中豁免，避免认证循环被限流）
+// 6. 限流：头像接口单独限流（globalLimiter 已 skip 该路径，避免大量头像请求挤占配额）
+app.use('/api/inbox/avatar', avatarLimiter);
 app.use(globalLimiter);
 
 // 7. 静态资源（排除HTML文件，HTML由nonce注入中间件处理）

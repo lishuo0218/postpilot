@@ -119,7 +119,18 @@ export async function api(url, options = {}) {
   }
 
   if (!res.ok) {
-    const message = (data && data.error) || data || '请求失败';
+    let message;
+    if (data && typeof data === 'object' && data.error) {
+      message = data.error;
+    } else if (contentType.includes('application/json') && data) {
+      message = typeof data === 'string' ? data : '请求失败';
+    } else {
+      // Nginx 504/502 等会返回 HTML 错误页，不能直接把整页 HTML 当作 toast 文案
+      if (res.status === 504) message = '服务器处理超时，操作可能仍在后台进行，请稍后刷新确认结果';
+      else if (res.status === 429) message = '请求过于频繁，请稍后再试';
+      else if (res.status >= 500) message = '服务器错误，请稍后重试';
+      else message = '请求失败 (' + res.status + ')';
+    }
     const err = new Error(typeof message === 'string' ? message : '请求失败');
     err.status = res.status;
     err.data = data;

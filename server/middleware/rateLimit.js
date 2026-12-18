@@ -136,14 +136,31 @@ const globalLimiter = rateLimit({
         req.path.startsWith('/祝福邮件模板')) {
       return true;
     }
+    // 发件人头像单独用宽松限流，不计入全局配额：
+    // 收件箱每页会并发请求 20 个头像（大量域名无 favicon 返回 404），
+    // 快速翻页会瞬间打满全局 100 次/分钟，误伤删除等正常接口（曾出现 429）。
+    if (req.path === '/api/inbox/avatar') {
+      return true;
+    }
     // SSO 登录发起与回调不限流：登录链路本身有多轮 302，
     // 且认证中心侧已有独立限流，这里误伤会造成认证循环中断
     return req.path === '/api/auth/sso/login' || req.path === '/api/auth/sso/callback';
   }
 });
 
+// 头像接口独立限流：仍限制滥用上游抓取，但额度足够单页大量头像请求
+const avatarLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator,
+  message: { error: '请求过于频繁，请稍后再试' }
+});
+
 module.exports = {
   globalLimiter,
+  avatarLimiter,
   ipBlacklistMiddleware,
   startBlacklistRefresh,
   addToBlacklist,

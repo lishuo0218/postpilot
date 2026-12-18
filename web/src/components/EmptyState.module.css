@@ -42,3 +42,15 @@
   display: flex;
   gap: 10px;
 }
+
+/* CSS Modules 会给 animation 引用的名字加哈希作用域，必须在本模块内定义 */
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

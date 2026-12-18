@@ -23,3 +23,11 @@
   height: 36px;
   border-width: 3px;
 }
+
+/* CSS Modules 会给 animation 引用的名字加哈希作用域，
+   必须在本模块内定义同名 keyframes，否则引用不到全局 keyframes */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
