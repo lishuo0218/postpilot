@@ -75,8 +75,8 @@ app.use(ipBlacklistMiddleware);
 app.use(corsMiddleware);
 
 // 4. 请求体解析
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '30mb' }));
+app.use(express.urlencoded({ extended: true, limit: '30mb' }));
 app.use(cookieParser());
 
 // 5. CSRF 防护（状态变更方法校验 X-Requested-With 头 + Origin/Referer 校验）

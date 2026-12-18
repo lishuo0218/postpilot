@@ -553,7 +553,8 @@ export function AiAssistant({ open, onClose, onApplyLetter, context }) {
       if (useKnowledge) {
         if (learnTimerRef.current) clearTimeout(learnTimerRef.current);
         setLearnNotice({ status: 'learning', text: '正在沉淀对话记忆…' });
-        extractMemory(apiMessages)
+        const memoryMessages = apiMessages.map(({ role, content }) => ({ role, content }));
+        extractMemory(memoryMessages)
           .then((res) => {
             const total = (res?.added?.length || 0) + (res?.updated?.length || 0);
             if (total > 0) {

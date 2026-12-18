@@ -214,13 +214,22 @@ router.post('/upload', upload.single('file'), async (req, res) => {
       dataUrl: null
     };
 
-    var isImage = mimeType.startsWith('image/') || ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp'].indexOf(ext) !== -1;
+    var IMAGE_EXT_MIMES = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.gif': 'image/gif',
+      '.webp': 'image/webp',
+      '.bmp': 'image/bmp'
+    };
+    var isImage = mimeType.startsWith('image/') || Object.prototype.hasOwnProperty.call(IMAGE_EXT_MIMES, ext);
 
     if (isImage) {
       // 图片：返回base64 dataUrl，供AI视觉识别
       result.type = 'image';
+      var imageMime = mimeType.startsWith('image/') ? mimeType : (IMAGE_EXT_MIMES[ext] || 'image/png');
       var base64 = file.buffer.toString('base64');
-      result.dataUrl = 'data:' + mimeType + ';base64,' + base64;
+      result.dataUrl = 'data:' + imageMime + ';base64,' + base64;
       result.content = '[用户上传了图片: ' + fileName + ']';
     } else if (ext === '.pdf') {
       // PDF：提取文本
@@ -395,7 +404,7 @@ BCC:
 4. 邮件正文使用HTML格式，使排版更美观
 5. 邮件主题要简洁明了
 6. 如果用户是对之前内容的修改要求，视为需求已明确，直接生成修改后的完整内容
-7. 如果用户上传了文件，根据文件内容来撰写邮件；文件能补齐关键信息的，视为该信息已明确
+7. 如果用户上传了图片或文件，请直接识别图片内容或阅读文件内容来撰写邮件；图片或文件能补齐关键信息的，视为该信息已明确
 8. 充分利用用户提供的上下文信息（如当前邮件草稿、收件人、发件人等），已有信息直接采用，视为已明确
 9. 草稿上下文已包含发件人、收件人（含姓名）、抄送、密送、主题、完整正文、附件（文本类附件含全文内容）、定时发送设置、选中模板（含全文 HTML）等全部草稿信息，这些都视为用户已确认的信息，不要就这些内容向用户提问
 10. 结果必须用<ask>或<letter>标签包裹，不要用markdown代码块；信件正文放在---BODY---标记之后，不要用JSON格式（避免HTML破坏JSON）
@@ -559,14 +568,25 @@ BCC:
 
     messages.forEach(function (msg) {
       var textContent = msg.content || '';
+      var imageParts = [];
 
-      if (msg.files && msg.files.length > 0) {
+      if (msg.files && Array.isArray(msg.files) && msg.files.length > 0) {
         var fileTexts = [];
         msg.files.forEach(function (file) {
-          if (file.type === 'image' && file.dataUrl) {
-            fileTexts.push('[用户上传了图片: ' + file.name + '（注意：当前模型不支持图片识别，请在对话中描述图片内容）]');
-          } else if (file.content) {
-            fileTexts.push('[用户上传了文件: ' + file.name + ']\n文件内容如下:\n' + file.content);
+          if (!file) return;
+          var safeName = file.name || '未命名文件';
+          if (
+            msg.role === 'user' &&
+            typeof file.dataUrl === 'string' &&
+            /^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(file.dataUrl)
+          ) {
+            fileTexts.push('[用户上传了图片: ' + safeName + ']');
+            imageParts.push({
+              type: 'image_url',
+              image_url: { url: file.dataUrl }
+            });
+          } else if (file.type !== 'image' && file.content) {
+            fileTexts.push('[用户上传了文件: ' + safeName + ']\n文件内容如下:\n' + file.content);
           }
         });
 
@@ -575,7 +595,14 @@ BCC:
         }
       }
 
-      chatMessages.push({ role: msg.role, content: textContent });
+      if (imageParts.length > 0) {
+        var contentParts = [
+          { type: 'text', text: textContent || '请结合我上传的图片协助撰写邮件。' }
+        ].concat(imageParts);
+        chatMessages.push({ role: msg.role, content: contentParts });
+      } else {
+        chatMessages.push({ role: msg.role, content: textContent });
+      }
     });
 
     // 设置SSE响应头

@@ -124,8 +124,8 @@ function securityHeadersMiddleware(req, res, next) {
   // Referrer 策略：仅同源时发送完整Referrer，跨域只发送origin
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
-  // 权限策略：限制浏览器API访问
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=(), ambient-light-sensor=(), interest-cohort=()');
+  // 权限策略：限制浏览器API访问（移除已被现代浏览器废弃/未识别的 ambient-light-sensor 与 interest-cohort，避免控制台警告）
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()');
 
   // 禁用 X-Powered-By 头
   res.removeHeader('X-Powered-By');

@@ -62,23 +62,37 @@ async function fetchAvatarImage(url) {
   return { type: type, buffer: buffer };
 }
 
+// 多级发信子域名（如 notify.cloudflare.com）无独立网站图标时，回退尝试主域名
+function getCandidateDomains(domain) {
+  const parts = domain.split('.');
+  if (parts.length <= 2) return [domain];
+  const isTwoPartTld = /^(?:(?:com|net|org|gov|edu|ac)\.(?:cn|uk|hk|tw|au|sg|jp|kr)|co\.(?:uk|jp|kr|nz|in|za))$/i
+    .test(parts.slice(-2).join('.'));
+  const minLabels = isTwoPartTld ? 3 : 2;
+  if (parts.length <= minLabels) return [domain];
+  return [domain, parts.slice(-minLabels).join('.')];
+}
+
 // 获取发件人头像：/api/inbox/avatar?email=xxx@example.com
 router.get('/avatar', async (req, res) => {
   try {
     const email = String(req.query.email || '').trim().toLowerCase();
     const at = email.lastIndexOf('@');
-    if (email.length > 254 || at <= 0 || at === email.length - 1) return res.status(404).end();
+    if (email.length > 254 || at <= 0 || at === email.length - 1) return res.status(204).end();
     const local = email.slice(0, at);
     const domain = email.slice(at + 1);
     const domainRe = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
-    if (domain.length > 253 || !domainRe.test(domain)) return res.status(404).end();
+    if (domain.length > 253 || !domainRe.test(domain)) return res.status(204).end();
 
-    // QQ 数字邮箱直接取 QQ 头像；其余按域名取站点图标（同域共享缓存）
+    // QQ 数字邮箱直接取 QQ 头像；其余按域名取站点图标（子域名无图标时回退主域名）
     const qqNumber = /^(?:qq|foxmail|vip\.qq)\.com$/.test(domain) && /^\d{5,12}$/.test(local) ? local : null;
     const cacheKey = qqNumber ? qqNumber + '@qq.com' : domain;
     const cached = avatarCache.get(cacheKey);
     if (cached && cached.expires > Date.now()) {
-      if (!cached.image) return res.status(404).end();
+      if (!cached.image) {
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        return res.status(204).end();
+      }
       res.setHeader('Content-Type', cached.image.type);
       res.setHeader('Cache-Control', 'private, max-age=86400');
       return res.send(cached.image.buffer);
@@ -86,8 +100,12 @@ router.get('/avatar', async (req, res) => {
 
     const urls = [];
     if (qqNumber) urls.push('https://q1.qlogo.cn/g?b=qq&nk=' + qqNumber + '%40qq.com&s=100');
-    urls.push('https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=' + encodeURIComponent('https://' + domain) + '&size=64');
-    urls.push('https://icons.duckduckgo.com/ip3/' + domain + '.ico');
+    const candidateDomains = getCandidateDomains(domain);
+    for (let di = 0; di < candidateDomains.length; di++) {
+      const d = candidateDomains[di];
+      urls.push('https://t0.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=' + encodeURIComponent('https://' + d) + '&size=64');
+      urls.push('https://icons.duckduckgo.com/ip3/' + d + '.ico');
+    }
 
     let image = null;
     for (let i = 0; i < urls.length; i++) {
@@ -99,13 +117,16 @@ router.get('/avatar', async (req, res) => {
       }
     }
     setAvatarCache(cacheKey, { image: image, expires: Date.now() + (image ? AVATAR_CACHE_TTL : AVATAR_NEGATIVE_TTL) });
-    if (!image) return res.status(404).end();
+    if (!image) {
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return res.status(204).end();
+    }
     res.setHeader('Content-Type', image.type);
     res.setHeader('Cache-Control', 'private, max-age=86400');
     res.send(image.buffer);
   } catch (err) {
     console.error('获取发件人头像失败:', err.message);
-    res.status(404).end();
+    res.status(204).end();
   }
 });
 
