@@ -1,8 +1,8 @@
 /**
  * SSO Token 路由
  * 
- * 跨系统 Token 签发接口，允许其他受信任系统（如 lishuo.top）
- * 使用其用户的 JWT Token 换取可在 post.lishuo.top 使用的 Token。
+ * 跨系统 Token 签发接口，允许其他受信任系统（如主站应用）
+ * 使用其用户的 JWT Token 换取可在 PostPilot 使用的 Token。
  * 
  * 认证方式：
  * 1. mTLS 客户端证书（服务间调用）
@@ -26,7 +26,7 @@ const router = express.Router();
  * 或 mTLS 客户端证书
  * 
  * 请求体（可选）：
- * - target: string 目标系统标识（默认 post.lishuo.top）
+ * - target: string 目标系统标识（默认当前站点的 JWT_ISSUER）
  * 
  * 响应：
  * - success: boolean

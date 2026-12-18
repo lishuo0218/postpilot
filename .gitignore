@@ -74,8 +74,10 @@ certs/*.pem
 certs/*.srl
 ecosystem.config.js.bak
 
-# 服务器文件本地副本（仅供对比参考，不入仓库）
-post.lishuo.top/
+# 宿主服务器/面板遗留文件
+.user.ini
+.htaccess
+.well-known/
 
 # 一次性安全扫描报告（不入仓库）
 scancode-report/

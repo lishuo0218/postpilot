@@ -14,9 +14,7 @@ const { pool } = require('../config/database');
 const axios = require('axios');
 const { hashToken, validateTokenUser } = require('./apiToken');
 const { SecurityLogger } = require('../utils/securityLogger');
-
-const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'https://auth.ubte.cn';
-const SSO_API_KEY = process.env.SSO_API_KEY;
+const { getAppConfig } = require('../config/appConfig');
 
 // 多用户模式（白名单审批制）：准入判定统一收敛在 utils/userAccess.js（apiToken.validateTokenUser 代理），
 // 各认证通道仅放行 allowed_users 中 status=approved 的用户；mTLS 证书映射本就固定为管理员
@@ -249,13 +247,8 @@ async function getUserIdFromCertCn(certCn) {
     return cached.userId;
   }
   
-  // 默认映射
-  const defaultMapping = {
-    'lishuo.top': 1,  // 主站管理员
-    'post.lishuo.top': 1,  // 邮局自身
-    'kebiao.lishuo.top': 1,  // 课表系统
-    'auth.ubte.cn': 1  // 统一认证中心（邮箱验证码发信通道，2026-09-06）
-  };
+  // 从环境变量 MTLS_CLIENT_USER_MAP 读取证书 CN -> userId 映射
+  const defaultMapping = getAppConfig().mtlsClientUserMap;
   
   if (defaultMapping[certCn]) {
     const userId = defaultMapping[certCn];

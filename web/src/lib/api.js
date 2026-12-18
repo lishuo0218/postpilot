@@ -8,7 +8,6 @@
  */
 
 const SSO_REDIRECT_KEY = 'sso_redirect_count';
-const SSO_BASE = 'https://auth.ubte.cn';
 
 /**
  * 构造带当前站内回跳地址的 SSO 登录入口 URL
@@ -42,7 +41,7 @@ function redirectToSSO() {
       '<h1 style="font-size:48px;margin:0;color:var(--danger);letter-spacing:-0.02em">403</h1>' +
       '<h2 style="font-size:18px;margin:12px 0;color:var(--text)">访问被拒绝</h2>' +
       '<p style="color:var(--text-secondary);font-size:14px;margin:8px 0">您可能没有访问该系统的权限，或登录已失效</p>' +
-      '<p style="margin:16px 0 0"><a href="' + SSO_BASE + '/index.html" style="color:var(--primary);text-decoration:none;font-weight:600">返回首页</a></p>' +
+      '<p style="margin:16px 0 0"><a href="/api/auth/logout" style="color:var(--primary);text-decoration:none;font-weight:600">重新登录</a></p>' +
       '</div></div>';
     return;
   }
@@ -96,14 +95,18 @@ export async function api(url, options = {}) {
   }
 
   if (res.status === 401) {
-    // access token 过期时先用 refresh token 静默续签并重试一次，避免直接跳统一认证
-    const isAuthEndpoint = typeof url === 'string' && /^\/api\/auth\/(refresh|check|logout)/.test(url);
-    if (!retried && !isAuthEndpoint && await tryRefreshToken()) {
-      return api(url, { ...options, _retried: true });
+    // 本地认证接口或在登录页触发的 401 直接交给表单展示错误，不触发 SSO 跳转
+    const isLocalAuth = typeof url === 'string' && url.startsWith('/api/auth/local/');
+    if (!isLocalAuth && window.location.pathname !== '/login') {
+      // access token 过期时先用 refresh token 静默续签并重试一次，避免直接跳统一认证
+      const isAuthEndpoint = typeof url === 'string' && /^\/api\/auth\/(refresh|check|logout)/.test(url);
+      if (!retried && !isAuthEndpoint && await tryRefreshToken()) {
+        return api(url, { ...options, _retried: true });
+      }
+      redirectToSSO();
+      // 返回一个永不 resolve 的 Promise，阻止后续逻辑执行
+      return new Promise(() => {});
     }
-    redirectToSSO();
-    // 返回一个永不 resolve 的 Promise，阻止后续逻辑执行
-    return new Promise(() => {});
   }
 
   // 成功登录后清除重定向计数

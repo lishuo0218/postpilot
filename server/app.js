@@ -10,15 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const cookieParser = require('cookie-parser');
 
-// ====== mTLS 证书配置 ======
-const certsDir = path.join(__dirname, '..', 'certs');
-const tlsOptions = {
-  key: fs.readFileSync(path.join(certsDir, 'server-key.pem')),
-  cert: fs.readFileSync(path.join(certsDir, 'server-fullchain.pem')), // 使用完整证书链
-  ca: fs.readFileSync(path.join(certsDir, 'ca-cert.pem')),
-  requestCert: true,       // 请求客户端证书
-  rejectUnauthorized: false // 在中间件中自行校验，允许健康检查等端点无证书访问
-};
+const { getAppConfig } = require('./config/appConfig');
 const { initDatabase } = require('./config/database');
 const authRoutes = require('./routes/auth');
 const smtpRoutes = require('./routes/smtp');
@@ -26,7 +18,8 @@ const emailRoutes = require('./routes/email');
 const templateRoutes = require('./routes/templates');
 const scheduledRoutes = require('./routes/scheduled');
 const contactsRoutes = require('./routes/contacts');
-const holidaysRoutes = require('./routes/holidays').router;
+const holidaysModule = require('./routes/holidays');
+const holidaysRoutes = holidaysModule.router;
 const aiRoutes = require('./routes/ai');
 const inboxRoutes = require('./routes/inbox');
 const knowledgeRoutes = require('./routes/knowledge');
@@ -51,7 +44,34 @@ const csrfMiddleware = require('./middleware/csrf');
 const { globalLimiter, avatarLimiter, ipBlacklistMiddleware, startBlacklistRefresh } = require('./middleware/rateLimit');
 
 const app = express();
-const PORT = process.env.PORT || 2269;
+const appConfig = getAppConfig();
+const PORT = appConfig.port;
+
+function loadMtlsTlsOptions(mtlsMode) {
+  if (mtlsMode === 'false') return null;
+
+  const certsDir = path.join(__dirname, '..', 'certs');
+  const keyPath = path.join(certsDir, 'server-key.pem');
+  const certPath = path.join(certsDir, 'server-fullchain.pem');
+  const caPath = path.join(certsDir, 'ca-cert.pem');
+  const allExist = fs.existsSync(keyPath) && fs.existsSync(certPath) && fs.existsSync(caPath);
+
+  if (!allExist) {
+    if (mtlsMode === 'true') {
+      throw new Error('MTLS_ENABLED=true 但 certs/ 下缺少服务端证书文件（server-key.pem / server-fullchain.pem / ca-cert.pem）');
+    }
+    console.log('未检测到 mTLS 证书，跳过启动本地 mTLS HTTPS 服务（如需启用请运行 npm run gen:certs）');
+    return null;
+  }
+
+  return {
+    key: fs.readFileSync(keyPath),
+    cert: fs.readFileSync(certPath),
+    ca: fs.readFileSync(caPath),
+    requestCert: true,       // 请求客户端证书
+    rejectUnauthorized: false // 在中间件中自行校验，允许健康检查等端点无证书访问
+  };
+}
 
 // 信任反向代理（Nginx），让 req.ip 能正确解析客户端真实IP
 // 仅信任本地回环代理，避免客户端伪造 X-Forwarded-For
@@ -126,8 +146,17 @@ app.use(function (req, res, next) {
   });
 });
 
-// 祝福邮件模板静态文件服务（供前端预览）
+// 祝福邮件模板静态文件服务（供前端预览；本地无自定义文件时回退内置通用模板）
 app.use('/祝福邮件模板', express.static(path.join(__dirname, '..', '祝福邮件模板')));
+app.get('/祝福邮件模板/:file', function (req, res, next) {
+  const fileName = String(req.params.file || '');
+  if (!fileName.endsWith('.html') || fileName.includes('..')) {
+    return next();
+  }
+  const html = holidaysModule.getTemplateContent(fileName);
+  if (!html) return next();
+  res.type('html').send(html);
+});
 
 app.use('/api/auth', authRoutes);
 
@@ -207,53 +236,55 @@ async function start() {
     // 启动 IDLE 实时推送（替代旧的定时轮询）
     startIdleScheduler();
 
-    // ====== 创建 HTTPS 服务器 (mTLS，仅本地访问) ======
-    const httpsApp = express();
-    
-    // 请求体解析（httpsApp 需要独立的 body parser）
-    httpsApp.use(express.json({ limit: '10mb' }));
-    httpsApp.use(express.urlencoded({ extended: true, limit: '10mb' }));
-    
-    // 客户端证书信息中间件
-    httpsApp.use((req, res, next) => {
-      const cert = req.socket.getPeerCertificate();
-      if (cert && cert.subject) {
-        req.clientCert = {
-          cn: cert.subject.CN,
-          o: cert.subject.O,
-          ou: cert.subject.OU,
-          fingerprint: cert.fingerprint
-        };
-      }
-      next();
-    });
-    
-    // 健康检查端点（不需要证书，用于本地检测）
-    httpsApp.get('/health', (req, res) => {
-      res.json({
-        status: 'healthy',
-        timestamp: new Date().toISOString(),
-        uptime: process.uptime(),
-        memory: process.memoryUsage()
-      });
-    });
-    
-    // 服务间调用 API（需要 mTLS）
-    httpsApp.use('/api/service', serviceRoutes);
-    httpsApp.use('/api/sso', ssoTokenRoutes);
-
-    const httpsServer = https.createServer(tlsOptions, httpsApp);
-
     // HTTP 服务器（原有服务）
     server.listen(PORT, '127.0.0.1', () => {
-      console.log(`邮局 HTTP 服务已启动，端口: ${PORT}`);
+      console.log(`邮局 HTTP 服务已启动，端口: ${PORT}（认证模式: ${appConfig.authMode}）`);
     });
-    
-    // HTTPS 服务器（服务间调用，仅本地）
-    const HTTPS_PORT = process.env.HTTPS_PORT || 2270;
-    httpsServer.listen(HTTPS_PORT, '127.0.0.1', () => {
-      console.log(`邮局 HTTPS (mTLS) 服务已启动，端口: ${HTTPS_PORT} (仅本地访问)`);
-    });
+
+    // ====== 可选创建 HTTPS 服务器 (mTLS，仅本地访问) ======
+    let httpsServer = null;
+    const tlsOptions = loadMtlsTlsOptions(appConfig.mtlsMode);
+    if (tlsOptions) {
+      const httpsApp = express();
+
+      // 请求体解析（httpsApp 需要独立的 body parser）
+      httpsApp.use(express.json({ limit: '10mb' }));
+      httpsApp.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+      // 客户端证书信息中间件
+      httpsApp.use((req, res, next) => {
+        const cert = req.socket.getPeerCertificate();
+        if (cert && cert.subject) {
+          req.clientCert = {
+            cn: cert.subject.CN,
+            o: cert.subject.O,
+            ou: cert.subject.OU,
+            fingerprint: cert.fingerprint
+          };
+        }
+        next();
+      });
+
+      // 健康检查端点（不需要证书，用于本地检测）
+      httpsApp.get('/health', (req, res) => {
+        res.json({
+          status: 'healthy',
+          timestamp: new Date().toISOString(),
+          uptime: process.uptime(),
+          memory: process.memoryUsage()
+        });
+      });
+
+      // 服务间调用 API（需要 mTLS）
+      httpsApp.use('/api/service', serviceRoutes);
+      httpsApp.use('/api/sso', ssoTokenRoutes);
+
+      httpsServer = https.createServer(tlsOptions, httpsApp);
+      const HTTPS_PORT = appConfig.httpsPort;
+      httpsServer.listen(HTTPS_PORT, '127.0.0.1', () => {
+        console.log(`邮局 HTTPS (mTLS) 服务已启动，端口: ${HTTPS_PORT} (仅本地访问)`);
+      });
+    }
 
     // ====== 优雅停机：PM2 stop/restart 会发送 SIGINT/SIGTERM ======
     let shuttingDown = false;
@@ -264,7 +295,9 @@ async function start() {
       try { stopIdleScheduler(); } catch (e) {}
       try { closeWebSocket(); } catch (e) {}
       try { server.close(function () {}); } catch (e) {}
-      try { httpsServer.close(function () {}); } catch (e) {}
+      if (httpsServer) {
+        try { httpsServer.close(function () {}); } catch (e) {}
+      }
       // 兜底强制退出，确保在 PM2 kill_timeout 内完成
       setTimeout(function () { process.exit(0); }, 1500).unref();
     };
@@ -276,13 +309,14 @@ async function start() {
       throw new Error('环境变量 JWT_SECRET 未配置，拒绝启动');
     }
 
-    // ====== 进程级异常告警（经网关 /internal/alert 企微通道；进程由 PM2 自动拉起）======
-    // 告警为可选能力：路径可用环境变量覆盖，模块缺失不阻塞主服务
+    // ====== 进程级异常告警（仅当显式配置 ALERT_CLIENT_PATH 时启用；进程由 PM2 自动拉起）======
     let alert = null;
-    try {
-      alert = require(process.env.ALERT_CLIENT_PATH || '/www/wwwroot/gateway.lishuo.top/utils/alertClient').alert;
-    } catch (e) {
-      console.warn('告警客户端不可用（跳过进程级异常告警）:', e.message);
+    if (process.env.ALERT_CLIENT_PATH) {
+      try {
+        alert = require(process.env.ALERT_CLIENT_PATH).alert;
+      } catch (e) {
+        console.warn('告警客户端不可用（跳过进程级异常告警）:', e.message);
+      }
     }
     process.on('unhandledRejection', function (reason) {
       console.error('未处理的 Promise 拒绝:', reason);

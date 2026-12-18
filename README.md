@@ -7,11 +7,12 @@
 <p align="center">自托管的多账号邮件客户端，内置 AI 助手，帮你查找邮件、提取待办和起草回复。</p>
 
 <p align="center">
-  <a href="https://post.lishuo.top">访问站点</a> ·
+  <a href="https://post.lishuo.top">在线演示</a> ·
   <a href="#使用场景">使用场景</a> ·
   <a href="#部署指南">部署指南</a> ·
   <a href="#开发指南">开发指南</a> ·
-  <a href="docs/service-api.md">服务 API</a>
+  <a href="docs/service-api.md">服务 API</a> ·
+  <a href="LICENSE">MIT License</a>
 </p>
 
 PostPilot 通过 IMAP 收取现有邮箱的来信，通过 SMTP 发信。你可以把工作邮箱和个人邮箱接到同一个收件箱，按账号筛选，或直接问助手「今天哪些邮件需要我回复，最晚几点？」。
@@ -54,12 +55,26 @@ PostPilot 通过 IMAP 收取现有邮箱的来信，通过 SMTP 发信。你可�
 
 ## 部署指南
 
-下列命令适用于 Linux 或 macOS。克隆项目后，在仓库根目录执行后续命令。准备 Node.js 22.12 或更高版本、npm、MySQL 8 和 OpenSSL。前端也支持 Node.js 20.19 及以上的 20.x 版本。
+下列命令适用于 Linux 或 macOS。最简单的方式是使用 Docker Compose 一键拉起（默认内置本地账号登录，无需提前搭建 OIDC 或生成 mTLS 证书）。
 
-部署前先确认两个条件。
+### 方式 A：Docker Compose 一键体验（推荐）
 
-- **服务启动需要证书。** 后端启动时同时创建 HTTP 和本地 HTTPS 服务，即使只使用网页端，也要准备 `certs/` 下的三份 PEM 文件。
-- **网页登录依赖 OIDC。** 需要能注册客户端的认证中心，用户的 `sub` 应为稳定、唯一的正整数。系统预先批准 `sub=1` 并将其作为管理员，请确认该标识属于预期的管理员账号。
+```bash
+git clone https://atomgit.com/li_shuo/postoffice.git
+cd postoffice
+cp .env.example .env
+# 建议将 .env 中的 JWT_SECRET 与 ENCRYPTION_KEY 替换为随机生成值
+docker compose up -d --build
+```
+
+启动后访问 `http://localhost:2269`，首次进入会自动引导创建管理员账号。
+
+### 方式 B：本地 / 裸机源码部署
+
+准备 Node.js `20.19+`（推荐 `22.x`）、npm、MySQL 8。按需了解两个可选开关：
+
+- **认证模式（`AUTH_MODE`）**：默认 `local`（内置账密登录，开箱即用）；若需接入外部 OIDC 认证中心，可设为 `oidc` 并填写 `OIDC_*` 变量（兼容纯数字及 UUID/字符串 `sub`）。
+- **服务间 mTLS（`MTLS_ENABLED`）**：默认 `auto`（检测到 `certs/*.pem` 时自动开启本地 `2270` 端口；未放置证书时自动跳过，不阻塞主服务启动）。如需启用可运行 `npm run gen:certs` 一键生成。
 
 ### 1. 安装依赖并建库
 
@@ -77,35 +92,25 @@ cp .env.example .env
 CREATE DATABASE post_office DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-### 2. 配置环境变量和登录
+### 2. 配置环境变量
 
-编辑刚复制的 `.env`，把密钥生成命令的输出填入对应变量。用不到的 `SSO_API_KEY` 和 `WECOM_CALLBACK_*` 可留空，移除模板中的示例值。[环境变量模板](.env.example)
+编辑刚复制的 `.env`，把密钥生成命令的输出填入对应变量。用不到的 `OIDC_*`、`SSO_API_KEY` 和 `WECOM_CALLBACK_*` 可留空。[环境变量模板](.env.example)
 
 | 变量 | 用途与取值 |
 | --- | --- |
 | `DB_HOST`、`DB_PORT`、`DB_NAME`、`DB_USER`、`DB_PASSWORD` | MySQL 连接参数，默认端口为 `3306`，示例库名为 `post_office`。 |
 | `JWT_SECRET` | 会话签名密钥，用 `openssl rand -base64 32` 生成。 |
 | `ENCRYPTION_KEY` | 加密邮箱密码和模型密钥，用 `openssl rand -hex 16` 生成 32 个 ASCII 字符。迁移数据时需保留此密钥。 |
-| `AUTH_SERVICE_URL`、`OIDC_ISSUER` | 认证中心地址和令牌签发者地址。代码从签发者地址拼接 `/auth`、`/token`、`/jwks`。 |
-| `OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET` | 认证中心为 PostPilot 分配的客户端凭据。 |
-| `TRACKING_BASE_URL` | 浏览器可访问的站点根地址，如 `https://mail.example.com`，用于邮件追踪和通知链接。 |
+| `PUBLIC_BASE_URL`、`TRACKING_BASE_URL` | 浏览器可访问的站点根地址，如 `https://mail.example.com`，用于 OIDC 回调、邮件追踪和通知链接。 |
+| `AUTH_MODE`、`LOCAL_ALLOW_REGISTER` | 登录模式（`local` 或 `oidc`），以及本地模式下是否开放注册申请。 |
+| `OIDC_ISSUER`、`OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET` | 仅 `AUTH_MODE=oidc` 时需要配置；回调地址默认为 `{PUBLIC_BASE_URL}/api/auth/oidc/callback`。 |
+| `MTLS_ENABLED`、`MTLS_CLIENT_USER_MAP` | 控制本地 mTLS HTTPS 服务（`auto`/`true`/`false`）与客户端证书 CN 映射。 |
 | `PORT`、`HTTPS_PORT` | 本机 Web 服务和服务间 HTTPS 接口，分别默认监听 `127.0.0.1:2269` 和 `127.0.0.1:2270`。 |
 
-**换用自己的域名时**，在 [登录路由](server/routes/auth.js) 中将 `OIDC_REDIRECT_URI` 改为实际回调地址，如 `https://mail.example.com/api/auth/oidc/callback`，并在认证中心登记完全相同的地址。同步更新登出回跳地址。如果认证中心的端点路径不同，还需对照该文件调整授权、换取令牌、公钥获取和统一登出路径。
-
-### 3. 准备证书并启动
-
-将服务端私钥、证书链和 CA 证书分别放在以下位置。确保运行应用的账号有权读取私钥。已有单独的服务端证书和中间证书时，按服务端证书在前、中间证书在后的顺序拼接成 `server-fullchain.pem`。[证书说明](certs/README.md)
-
-```text
-certs/
-├── server-key.pem
-├── server-fullchain.pem
-└── ca-cert.pem
-```
+### 3. 构建并启动
 
 ```bash
-npm --prefix web run build
+npm run build
 npm start
 ```
 
@@ -115,7 +120,7 @@ npm start
 curl -fsS http://127.0.0.1:2269/health
 ```
 
-生产环境可复制 [PM2 配置示例](ecosystem.config.sample.js)，修改工作目录和日志路径。反向代理将站点请求转发至 HTTP 端口，为 `/ws` 开启 WebSocket 升级，并对 `/api/ai/agent` 关闭响应缓冲，让工具进度及时显示。[PM2 和 Nginx 配置参考](docs/deploy.md)
+生产环境可复制 [PM2 配置示例](ecosystem.config.sample.js)，修改工作目录和日志路径。反向代理参考 [Nginx 示例配置](docs/nginx.example.conf)，将站点请求转发至 HTTP 端口，为 `/ws` 开启 WebSocket 升级，并对 `/api/ai/` 关闭响应缓冲与放宽上传体限制（`30m`）。更多细节见 [部署指南](docs/deploy.md)。
 
 ### 4. 接入第一个邮箱
 

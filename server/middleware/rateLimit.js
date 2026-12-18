@@ -119,7 +119,7 @@ async function removeFromBlacklist(ip) {
  * 每个IP每分钟最多100次请求
  * L-9：原 loginLimiter / twoFactorLimiter / emailCodeLimiter / tokenRefreshLimiter / apiWriteLimiter
  * 为用户体系迁移到认证中心后遗留的死代码（全项目零引用），已删除。
- * 登录相关限流由认证中心（auth.ubte.cn）侧的对应 limiter 承担。
+ * OIDC 登录相关限流由认证中心侧的对应 limiter 承担。
  */
 const globalLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -158,9 +158,20 @@ const avatarLimiter = rateLimit({
   message: { error: '请求过于频繁，请稍后再试' }
 });
 
+// 本地账密登录/注册限流：单 IP 每 15 分钟最多 20 次请求，防止暴力破解
+const localAuthLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator,
+  message: { error: '登录或注册尝试过于频繁，请 15 分钟后再试' }
+});
+
 module.exports = {
   globalLimiter,
   avatarLimiter,
+  localAuthLimiter,
   ipBlacklistMiddleware,
   startBlacklistRefresh,
   addToBlacklist,

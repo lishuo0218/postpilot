@@ -5,7 +5,7 @@ import {
   Moon, PanelLeft, Search, ShieldCheck, Sparkles, SquarePen, Sun, X,
 } from 'lucide-react'
 import { useAuth } from '../lib/useAuth'
-import { logout } from '../lib/api'
+import { api, logout } from '../lib/api'
 import { applyTheme, readTheme, Workspace, useAccountList } from '../lib/workspace'
 import { fetchUnreadCount } from '../lib/inboxApi'
 import { fetchContacts } from '../lib/contactsApi'
@@ -75,7 +75,7 @@ function GlobalSearch() {
 }
 
 export function AppShell() {
-  const { user } = useAuth()
+  const { user, authMode, securityUrl } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const toast = useToast()
@@ -91,6 +91,8 @@ export function AppShell() {
   const [tasks, setTasks] = useAccountList(user.id, 'tasks')
   const [stars, setStars] = useAccountList(user.id, 'stars')
   const [drafts, setDrafts] = useAccountList(user.id, 'drafts', true)
+  const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  const [pwdSaving, setPwdSaving] = useState(false)
   const agent = useRef(null)
   const content = useRef(null)
   const standalone = location.pathname === '/assistant'
@@ -161,7 +163,38 @@ export function AppShell() {
   }
   const context = { unread, revision, refreshMail, compose, ask, stars, toggleStar, setStars,
     drafts, removeDraft, tasks, setTasks }
-  const close = () => show('')
+  const close = () => {
+    show('')
+    setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' })
+  }
+  async function submitPasswordChange(e) {
+    e.preventDefault()
+    if (!pwdForm.currentPassword || !pwdForm.newPassword) {
+      toast.error('请填写当前密码和新密码')
+      return
+    }
+    if (pwdForm.newPassword !== pwdForm.confirmPassword) {
+      toast.error('两次输入的新密码不一致')
+      return
+    }
+    setPwdSaving(true)
+    try {
+      await api('/api/auth/local/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          currentPassword: pwdForm.currentPassword,
+          newPassword: pwdForm.newPassword,
+        }),
+      })
+      toast.success('密码修改成功')
+      close()
+    } catch (err) {
+      toast.error(err.message || '修改密码失败')
+    } finally {
+      setPwdSaving(false)
+    }
+  }
   return <Workspace.Provider value={context}>
     <div className={'app' + (collapsed ? ' collapsed' : '') + (mobile ? ' mobile' : '')}>
       {mobile && <button className="shade" aria-label="收起菜单" onClick={() => menu(false)}/>}
@@ -198,14 +231,49 @@ export function AppShell() {
           </div>
         </div>
       </div>
-      <Modal open={!!overlay} title={overlay === 'tasks' ? '我的待办' : '账号与外观'} onClose={close} size="sm">
+      <Modal open={!!overlay} title={overlay === 'tasks' ? '我的待办' : overlay === 'password' ? '修改密码' : '账号与外观'} onClose={close} size="sm">
         <div className="options">
           {overlay === 'profile' ? <>
             {modes.map(([id, label, Symbol]) => <button key={id} onClick={() => setTheme(id)}>
               <Symbol/>{label}{theme === id && <Check className="push"/>}</button>)}
-            <a href="https://auth.ubte.cn/security.html" target="_blank" rel="noopener noreferrer"><ShieldCheck/>安全设置</a>
+            {securityUrl && (
+              <a href={securityUrl} target="_blank" rel="noopener noreferrer"><ShieldCheck/>安全设置</a>
+            )}
+            {authMode === 'local' && (
+              <button onClick={() => show('password')}><ShieldCheck/>修改密码</button>
+            )}
             <button onClick={logout}><LogOut/>退出登录</button>
-          </> : <>
+          </> : overlay === 'password' ? (
+            <form onSubmit={submitPasswordChange} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 4 }}>
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder="当前密码"
+                value={pwdForm.currentPassword}
+                onChange={e => setPwdForm(p => ({ ...p, currentPassword: e.target.value }))}
+                style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="新密码（至少 8 位）"
+                value={pwdForm.newPassword}
+                onChange={e => setPwdForm(p => ({ ...p, newPassword: e.target.value }))}
+                style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="确认新密码"
+                value={pwdForm.confirmPassword}
+                onChange={e => setPwdForm(p => ({ ...p, confirmPassword: e.target.value }))}
+                style={{ padding: '9px 11px', borderRadius: 8, border: '1px solid var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
+              />
+              <button type="submit" disabled={pwdSaving}>
+                <ShieldCheck/>{pwdSaving ? '保存中…' : '确认修改密码'}
+              </button>
+            </form>
+          ) : <>
             {tasks.map(t => <button key={t.id} onClick={() => setTasks(tasks.map(item => item === t ? { ...t, done: !t.done } : item))}>
               {t.done ? <CircleCheck/> : <Bell/>}{t.name}</button>)}
             <button onClick={() => { close(); navigate('/#tasks') }}>前往工作台管理待办<ChevronRight/></button>

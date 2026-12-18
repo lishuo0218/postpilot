@@ -1,11 +1,19 @@
 {
   "name": "personal-post-office",
   "version": "1.0.0",
-  "description": "个人邮局工具 - Web端SMTP邮件发送",
+  "description": "PostPilot - 自托管多账号 AI 邮件客户端",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "main": "server/app.js",
   "scripts": {
     "start": "node server/app.js",
-    "dev": "node --watch server/app.js"
+    "dev": "node --watch server/app.js",
+    "build": "npm --prefix web run build",
+    "lint": "npm --prefix web run lint",
+    "test": "node --test server/tests/*.test.js",
+    "gen:certs": "node server/scripts/generate-certs.js"
   },
   "dependencies": {
     "axios": "^1.21.0",

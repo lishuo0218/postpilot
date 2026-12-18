@@ -7,13 +7,13 @@ const { authMiddleware, validateUserStatus, invalidateOidcSid, oidcSidRevoked } 
 const { getUserAccessStatus, ensureWhitelistEntry, invalidateUserAccess } = require('../utils/userAccess');
 const { SecurityLogger, SecurityEvents } = require('../utils/securityLogger');
 const { verifyToken } = require('../utils/jwtUtils');
+const { getAppConfig } = require('../config/appConfig');
+const { hashPassword, verifyPassword, validateUsername, validatePasswordStrength } = require('../utils/localAuth');
+const { localAuthLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
-const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'https://auth.ubte.cn';
-const SSO_API_KEY = process.env.SSO_API_KEY;
-
-// 多用户模式（白名单审批制）：登录准入见下方 OIDC 回调三态判定；
+// 多用户模式（白名单审批制）：登录准入见下方 OIDC/本地登录三态判定；
 // 白名单管理接口仅限管理员（固定 user_id=1）
 const ADMIN_USER_ID = 1;
 
@@ -41,6 +41,7 @@ const REFRESH_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
  * @param {string} [sid] - OIDC OP 会话 id，用于 Back-Channel Logout 撤销
  */
 function issueSessionCookies(res, user, sid) {
+  const { jwtIssuer } = getAppConfig();
   const payload = {
     id: user.id,
     username: user.username,
@@ -52,32 +53,26 @@ function issueSessionCookies(res, user, sid) {
   const accessToken = jwt.sign(
     Object.assign({}, payload, { type: 'access' }),
     process.env.JWT_SECRET,
-    { expiresIn: ACCESS_TOKEN_EXPIRES_IN, issuer: 'post.lishuo.top' }
+    { expiresIn: ACCESS_TOKEN_EXPIRES_IN, issuer: jwtIssuer }
   );
   const refreshToken = jwt.sign(
     Object.assign({}, payload, { type: 'refresh' }),
     process.env.JWT_SECRET,
-    { expiresIn: REFRESH_TOKEN_EXPIRES_IN, issuer: 'post.lishuo.top' }
+    { expiresIn: REFRESH_TOKEN_EXPIRES_IN, issuer: jwtIssuer }
   );
   res.cookie('token', accessToken, { ...cookieOptions, maxAge: ACCESS_COOKIE_MAX_AGE_MS });
   res.cookie('refresh_token', refreshToken, { ...cookieOptions, maxAge: REFRESH_COOKIE_MAX_AGE_MS });
   return { accessToken: accessToken, refreshToken: refreshToken };
 }
 
-// ====== OIDC 授权码登录（认证中心统一认证，由 auth_mode 开关的 postoffice 键分流） ======
-// 与旧 SSO 链路的关键区别：code exchange + id_token 验签（RS256/JWKS）代替 /api/sso/verify，
-// 登录成功后仍签发与旧 SSO 完全一致的本地 JWT（access 24h + refresh 7d），前端/业务零改动。
-const OIDC_ISSUER = process.env.OIDC_ISSUER || AUTH_SERVICE_URL;
-const OIDC_CLIENT_ID = process.env.OIDC_CLIENT_ID;
-const OIDC_CLIENT_SECRET = process.env.OIDC_CLIENT_SECRET;
-// redirect_uri 固定常量：与 DB 注册值强绑定，禁止用 req.get('host') 动态拼接（Host 头可伪造）
-const OIDC_REDIRECT_URI = 'https://post.lishuo.top/api/auth/oidc/callback';
-
+// ====== OIDC 授权码登录 ======
 // JWKS 缓存：1 小时 TTL；验签遇未知 kid 时强刷一次
 let oidcJwksCache = { keys: null, fetchedAt: 0 };
 const OIDC_JWKS_TTL_MS = 60 * 60 * 1000;
 async function refreshOidcJwks() {
-  const resp = await axios.get(OIDC_ISSUER + '/jwks', { timeout: 5000 });
+  const { oidcIssuer } = getAppConfig();
+  if (!oidcIssuer) throw new Error('OIDC_ISSUER 未配置');
+  const resp = await axios.get(oidcIssuer + '/jwks', { timeout: 5000 });
   oidcJwksCache = { keys: (resp.data && resp.data.keys) || [], fetchedAt: Date.now() };
 }
 async function getOidcSigningKey(kid) {
@@ -113,8 +108,9 @@ function sanitizeRedirectPath(raw) {
   if (/[\u0000-\u001f\u007f]/.test(raw)) return '/';
   if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return '/';
   try {
-    const parsed = new URL(raw, 'https://post.lishuo.top');
-    if (parsed.origin !== 'https://post.lishuo.top') return '/';
+    const baseOrigin = getAppConfig().publicOrigin;
+    const parsed = new URL(raw, baseOrigin);
+    if (parsed.origin !== baseOrigin) return '/';
     const normalizedPath = parsed.pathname;
     if (
       normalizedPath === '/api' ||
@@ -143,6 +139,8 @@ const authPageStyle = `
   </style>`;
 
 function sendOidcError(res, status, title, message) {
+  const { authServiceUrl } = getAppConfig();
+  const homeUrl = authServiceUrl ? authServiceUrl + '/index.html' : '/';
 
   // message 可能来自查询参数（IdP 回传），必须转义，防止反射型 HTML 注入（<meta refresh> 跳转 / 钓鱼样式）
   const safeTitle = escapeHtml(title);
@@ -152,7 +150,7 @@ function sendOidcError(res, status, title, message) {
     <html lang="zh-CN"><head><meta charset="utf-8"><title>${safeTitle} · PostPilot</title>${authPageStyle}</head>
     <body><div class="card"><h1>${status}</h1><h2>${safeTitle}</h2>
     <p>${safeMessage}</p>
-    <p><a href="${AUTH_SERVICE_URL}/index.html">返回首页</a></p></div></body></html>
+    <p><a href="${escapeHtml(homeUrl)}">返回首页</a></p></div></body></html>
   `);
 }
 
@@ -176,10 +174,55 @@ function sendPendingPage(res, displayName, redirectPath) {
   `);
 }
 
+// 将 OIDC sub 解析为本地整型 user_id：
+// - 纯正整数 sub 直接沿用原值（兼容内建认证中心数值 ID）
+// - UUID/字符串 sub 自动映射并持久化到 oidc_subject_map（兼容 Keycloak/Authentik 等）
+async function resolveOidcUserId(rawSub) {
+  const subStr = String(rawSub == null ? '' : rawSub).trim();
+  if (!subStr) return null;
+  if (/^[1-9]\d*$/.test(subStr)) {
+    const parsed = parseInt(subStr, 10);
+    if (Number.isSafeInteger(parsed)) return parsed;
+  }
+
+  const key = subStr.slice(0, 191);
+  const [existing] = await pool.query(
+    'SELECT user_id FROM oidc_subject_map WHERE sub = ? LIMIT 1',
+    [key]
+  );
+  if (existing.length > 0) return existing[0].user_id;
+
+  const [maxRows] = await pool.query(
+    'SELECT GREATEST(COALESCE((SELECT MAX(user_id) FROM allowed_users), 0), COALESCE((SELECT MAX(user_id) FROM oidc_subject_map), 0)) AS max_id'
+  );
+  const [namedAdmin] = await pool.query(
+    'SELECT 1 FROM allowed_users WHERE user_id = 1 AND username IS NOT NULL LIMIT 1'
+  );
+  const [mapCount] = await pool.query('SELECT COUNT(*) AS cnt FROM oidc_subject_map');
+  const nextId = (namedAdmin.length === 0 && Number(mapCount[0].cnt) === 0)
+    ? 1
+    : Math.max(1, Number(maxRows[0].max_id || 0)) + 1;
+
+  await pool.query(
+    'INSERT IGNORE INTO oidc_subject_map (sub, user_id) VALUES (?, ?)',
+    [key, nextId]
+  );
+  const [resolved] = await pool.query(
+    'SELECT user_id FROM oidc_subject_map WHERE sub = ? LIMIT 1',
+    [key]
+  );
+  return resolved.length > 0 ? resolved[0].user_id : nextId;
+}
+
 // ====== OIDC 登录入口：生成 state/nonce/PKCE 并跳转认证中心授权端点 ======
 router.get('/oidc/login', async (req, res) => {
   try {
-    if (!OIDC_CLIENT_ID || !OIDC_CLIENT_SECRET) {
+    const { authMode, oidcIssuer, oidcClientId, oidcClientSecret, oidcRedirectUri } = getAppConfig();
+    if (authMode !== 'oidc') {
+      const redirectTarget = sanitizeRedirectPath(req.query.redirect);
+      return res.redirect(redirectTarget !== '/' ? '/login?redirect=' + encodeURIComponent(redirectTarget) : '/login');
+    }
+    if (!oidcIssuer || !oidcClientId || !oidcClientSecret) {
       return sendOidcError(res, 502, '认证配置错误', 'OIDC 客户端凭据未配置，请联系管理员');
     }
     const state = crypto.randomBytes(16).toString('hex');
@@ -201,24 +244,25 @@ router.get('/oidc/login', async (req, res) => {
 
     const params = [
       'response_type=code',
-      'client_id=' + encodeURIComponent(OIDC_CLIENT_ID),
-      'redirect_uri=' + encodeURIComponent(OIDC_REDIRECT_URI),
+      'client_id=' + encodeURIComponent(oidcClientId),
+      'redirect_uri=' + encodeURIComponent(oidcRedirectUri),
       'scope=' + encodeURIComponent('openid profile email'),
       'state=' + state,
       'nonce=' + nonce,
       'code_challenge=' + codeChallenge,
       'code_challenge_method=S256'
     ];
-    res.redirect(OIDC_ISSUER + '/auth?' + params.join('&'));
+    res.redirect(oidcIssuer + '/auth?' + params.join('&'));
   } catch (err) {
     console.error('OIDC login发起失败:', err.message);
     sendOidcError(res, 502, '认证服务异常', '登录发起失败，请稍后重试');
   }
 });
 
-// ====== OIDC 回调：code exchange → id_token 验签 → 签发本地 JWT（与旧 SSO 同构） ======
+// ====== OIDC 回调：code exchange → id_token 验签 → 签发本地 JWT ======
 router.get('/oidc/callback', async (req, res) => {
   try {
+    const { oidcIssuer, oidcClientId, oidcClientSecret, oidcRedirectUri } = getAppConfig();
     const { code, state } = req.query;
     const savedState = req.cookies.oidc_state;
     const savedRedirect = sanitizeRedirectPath(req.cookies.oidc_redirect);
@@ -246,16 +290,16 @@ router.get('/oidc/callback', async (req, res) => {
     let tokenRes;
     try {
       tokenRes = await axios.post(
-        OIDC_ISSUER + '/token',
+        oidcIssuer + '/token',
         new URLSearchParams({
           grant_type: 'authorization_code',
           code: String(code),
-          redirect_uri: OIDC_REDIRECT_URI,
+          redirect_uri: oidcRedirectUri,
           code_verifier: req.cookies.oidc_verifier || ''
         }).toString(),
         {
           timeout: 5000,
-          auth: { username: OIDC_CLIENT_ID, password: OIDC_CLIENT_SECRET },
+          auth: { username: oidcClientId, password: oidcClientSecret },
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           validateStatus: function () { return true; }
         }
@@ -279,8 +323,8 @@ router.get('/oidc/callback', async (req, res) => {
       const publicKey = await getOidcSigningKey(header.kid);
       claims = jwt.verify(idToken, publicKey, {
         algorithms: ['RS256'],
-        issuer: OIDC_ISSUER,
-        audience: OIDC_CLIENT_ID,
+        issuer: oidcIssuer,
+        audience: oidcClientId,
         clockTolerance: 5
       });
       res.clearCookie('oidc_nonce', { path: '/' });
@@ -301,12 +345,16 @@ router.get('/oidc/callback', async (req, res) => {
 
     // 多用户白名单（审批制）三态判定：
     // approved → 正常登录；none/pending → 登记并展示等待审批页；blocked → 拒绝
-    const claimsSub = parseInt(claims.sub, 10);
+    const claimsSub = await resolveOidcUserId(claims.sub);
+    if (!claimsSub) {
+      return sendOidcError(res, 502, '认证服务异常', '身份标识缺失，无法完成登录');
+    }
+    const displayUsername = claims.preferred_username || claims.email || ('user_' + claimsSub);
     let accessStatus = await getUserAccessStatus(claimsSub);
     if (accessStatus === 'none') {
       // 首次登录：落一条 pending 申请记录（管理员在「用户管理」中审批）
       accessStatus = await ensureWhitelistEntry(claimsSub, {
-        username: claims.preferred_username,
+        username: displayUsername,
         nickname: claims.name || null,
         email: claims.email || null
       });
@@ -318,23 +366,21 @@ router.get('/oidc/callback', async (req, res) => {
         '当前账号已被管理员限制访问，如有疑问请联系管理员。');
     }
     if (accessStatus !== 'approved') {
-      console.log('OIDC 登录待审批: sub=' + claimsSub + ' username=' + (claims.preferred_username || ''));
+      console.log('OIDC 登录待审批: sub=' + claimsSub + ' username=' + displayUsername);
       SecurityLogger.log({ userId: claimsSub, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'pending_approval', sub: claimsSub }, success: false }).catch(function () {});
-      return sendPendingPage(res, claims.preferred_username || claims.name || ('id=' + claimsSub), savedRedirect);
+      return sendPendingPage(res, displayUsername || claims.name || ('id=' + claimsSub), savedRedirect);
     }
 
-    // 签发本地 JWT —— payload 与旧 SSO /sso/callback 完全一致，业务层零感知
+    // 签发本地 JWT
     const ssoUser = {
-      id: parseInt(claims.sub, 10),
-      username: claims.preferred_username,
+      id: claimsSub,
+      username: displayUsername,
       nickname: claims.name || null,
       email: claims.email || null,
-      role: Array.isArray(claims.roles) && claims.roles.length ? claims.roles[0] : 'user'
+      role: Array.isArray(claims.roles) && claims.roles.length ? claims.roles[0] : (claimsSub === ADMIN_USER_ID ? 'admin' : 'user')
     };
     const oidcSid = claims.sid || undefined; // OP 会话 id：Back-Channel Logout 按 sid 撤销本地会话
-    const ssoRole = Array.isArray(claims.roles) && claims.roles.length ? claims.roles[0] : 'user';
-    // 审计 C-1 修复：refresh 载荷补齐 role/nickname/email —— 刷新签发新 access token
-    // 时不再依赖缺失字段（原实现刷新后 role=undefined，角色校验路径失效）
+    const ssoRole = ssoUser.role;
     issueSessionCookies(res, {
       id: ssoUser.id,
       username: ssoUser.username,
@@ -352,11 +398,13 @@ router.get('/oidc/callback', async (req, res) => {
   }
 });
 
-// ====== SSO登录服务端发起入口：生成state/nonce后302到认证中心 ======
-// 登录必须经由此入口，禁止前端直接拼接认证中心URL（否则state无法落cookie、回调校验必然失败）
+// ====== SSO登录服务端发起入口：生成state/nonce后302到认证中心（或本地登录页） ======
 router.get('/sso/login', async (req, res) => {
-  // 旧 SSO 链路已随统一认证硬下线移除：登录入口固定走 OIDC 授权码链路（端点名保留为前端兼容别名）
+  const { authMode } = getAppConfig();
   const redirectTarget = sanitizeRedirectPath(req.query.redirect);
+  if (authMode === 'local') {
+    return res.redirect(redirectTarget !== '/' ? '/login?redirect=' + encodeURIComponent(redirectTarget) : '/login');
+  }
   const targetUrl = redirectTarget !== '/'
     ? '/api/auth/oidc/login?redirect=' + encodeURIComponent(redirectTarget)
     : '/api/auth/oidc/login';
@@ -364,10 +412,10 @@ router.get('/sso/login', async (req, res) => {
 });
 
 // ====== Back-Channel Logout：认证中心服务端登出通知 ======
-// logout_token 验签（复用 OIDC JWKS 机制）→ events/nonce 断言 → 按 OP 会话 sid 写撤销表
-// （本地 JWT 内嵌同款 sid，middleware/auth.js 命中撤销表即 401）
 router.post('/oidc/backchannel-logout', async (req, res) => {
   try {
+    const { oidcIssuer, oidcClientId } = getAppConfig();
+    if (!oidcIssuer || !oidcClientId) return res.status(400).end();
     const logoutToken = (req.body && req.body.logout_token) || '';
     if (!logoutToken) return res.status(400).end();
 
@@ -381,8 +429,8 @@ router.post('/oidc/backchannel-logout', async (req, res) => {
     const signingKey = await getOidcSigningKey(kid);
     const claims = jwt.verify(logoutToken, signingKey, {
       algorithms: ['RS256'],
-      issuer: OIDC_ISSUER,
-      audience: OIDC_CLIENT_ID
+      issuer: oidcIssuer,
+      audience: oidcClientId
     });
     // OIDC Back-Channel Logout 规范：events 必须声明 backchannel-logout 事件、不得含 nonce
     const events = claims.events || {};
@@ -395,7 +443,7 @@ router.post('/oidc/backchannel-logout', async (req, res) => {
       try {
         await pool.query(
           'INSERT IGNORE INTO oidc_revoked_sids (sid, sub, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 604800 SECOND))',
-          [sid, claims.sub || '']
+          [sid, String(claims.sub || '').slice(0, 32)]
         );
         await pool.query('DELETE FROM oidc_revoked_sids WHERE expires_at < NOW()');
         invalidateOidcSid(sid); // 清除撤销检查缓存，立即生效
@@ -412,17 +460,246 @@ router.post('/oidc/backchannel-logout', async (req, res) => {
   }
 });
 
+// ====== 内置本地账密认证（AUTH_MODE=local 时启用）======
+
+function ensureLocalAuthEnabled(req, res, next) {
+  if (getAppConfig().authMode !== 'local') {
+    return res.status(403).json({
+      error: '当前系统使用统一身份认证（OIDC），未启用本地密码登录',
+      code: 'LOCAL_AUTH_DISABLED'
+    });
+  }
+  next();
+}
+
+// 首次部署初始化管理员（仅当 local_users 表为空时允许）
+router.post('/local/setup', localAuthLimiter, ensureLocalAuthEnabled, async (req, res) => {
+  try {
+    const { username, password, nickname, email } = req.body || {};
+    const cleanUsername = String(username || '').trim();
+    if (!validateUsername(cleanUsername)) {
+      return res.status(400).json({ error: '用户名须为 3-32 位字母、数字、下划线、点或短横线' });
+    }
+    const pwdCheck = validatePasswordStrength(password);
+    if (!pwdCheck.valid) {
+      return res.status(400).json({ error: pwdCheck.error });
+    }
+
+    const [cntRows] = await pool.query('SELECT COUNT(*) AS cnt FROM local_users');
+    if (Number(cntRows[0].cnt) > 0) {
+      return res.status(403).json({ error: '系统已完成初始化，请直接登录' });
+    }
+
+    const passwordHash = await hashPassword(password);
+    const cleanNick = nickname ? String(nickname).trim().slice(0, 64) : cleanUsername;
+    const cleanEmail = email ? String(email).trim().slice(0, 255) : null;
+
+    await pool.query(
+      "INSERT INTO local_users (id, username, password_hash, nickname, email, role) VALUES (1, ?, ?, ?, ?, 'admin')",
+      [cleanUsername, passwordHash, cleanNick, cleanEmail]
+    );
+    await pool.query(
+      `INSERT INTO allowed_users (user_id, username, nickname, email, status, approved_by)
+       VALUES (1, ?, ?, ?, 'approved', 1)
+       ON DUPLICATE KEY UPDATE
+         username = VALUES(username),
+         nickname = VALUES(nickname),
+         email = VALUES(email),
+         status = 'approved',
+         approved_by = 1`,
+      [cleanUsername, cleanNick, cleanEmail]
+    );
+    invalidateUserAccess(ADMIN_USER_ID);
+
+    const user = {
+      id: ADMIN_USER_ID,
+      username: cleanUsername,
+      nickname: cleanNick,
+      email: cleanEmail,
+      role: 'admin'
+    };
+    issueSessionCookies(res, user);
+    SecurityLogger.log({
+      userId: ADMIN_USER_ID,
+      eventType: SecurityEvents.LOGIN_SUCCESS,
+      req,
+      details: { method: 'local_setup', username: cleanUsername }
+    }).catch(function () {});
+
+    res.json({ message: '管理员账号创建成功', user });
+  } catch (err) {
+    if (err && err.code === 'ER_DUP_ENTRY') {
+      return res.status(403).json({ error: '系统已完成初始化，请直接登录' });
+    }
+    console.error('本地初始化失败:', err.message);
+    res.status(500).json({ error: '初始化管理员失败' });
+  }
+});
+
+// 本地账号登录
+router.post('/local/login', localAuthLimiter, ensureLocalAuthEnabled, async (req, res) => {
+  try {
+    const { username, password } = req.body || {};
+    const cleanUsername = String(username || '').trim();
+    if (!cleanUsername || typeof password !== 'string' || !password) {
+      return res.status(400).json({ error: '请输入用户名和密码' });
+    }
+
+    const [rows] = await pool.query(
+      'SELECT id, username, password_hash, nickname, email, role FROM local_users WHERE username = ? LIMIT 1',
+      [cleanUsername]
+    );
+    if (rows.length === 0) {
+      SecurityLogger.log({
+        userId: null,
+        eventType: SecurityEvents.LOGIN_FAILED,
+        req,
+        details: { method: 'local', username: cleanUsername, reason: 'user_not_found' },
+        success: false
+      }).catch(function () {});
+      return res.status(401).json({ error: '用户名或密码错误' });
+    }
+
+    const account = rows[0];
+    const ok = await verifyPassword(password, account.password_hash);
+    if (!ok) {
+      SecurityLogger.log({
+        userId: account.id,
+        eventType: SecurityEvents.LOGIN_FAILED,
+        req,
+        details: { method: 'local', username: cleanUsername, reason: 'wrong_password' },
+        success: false
+      }).catch(function () {});
+      return res.status(401).json({ error: '用户名或密码错误' });
+    }
+
+    const accessStatus = await getUserAccessStatus(account.id);
+    if (accessStatus === 'blocked') {
+      return res.status(403).json({ error: '当前账号已被管理员限制访问' });
+    }
+    if (accessStatus !== 'approved') {
+      return res.status(403).json({ error: '账号正在等待管理员审批，批准后即可登录' });
+    }
+
+    const user = {
+      id: account.id,
+      username: account.username,
+      nickname: account.nickname || null,
+      email: account.email || null,
+      role: account.role || (account.id === ADMIN_USER_ID ? 'admin' : 'user')
+    };
+    issueSessionCookies(res, user);
+    SecurityLogger.log({
+      userId: user.id,
+      eventType: SecurityEvents.LOGIN_SUCCESS,
+      req,
+      details: { method: 'local', username: user.username }
+    }).catch(function () {});
+
+    res.json({ message: '登录成功', user });
+  } catch (err) {
+    console.error('本地登录失败:', err.message);
+    res.status(500).json({ error: '登录失败，请稍后重试' });
+  }
+});
+
+// 本地账号注册（需管理员在「用户管理」中审批通过后才可登录）
+router.post('/local/register', localAuthLimiter, ensureLocalAuthEnabled, async (req, res) => {
+  try {
+    const { localAllowRegister } = getAppConfig();
+    if (!localAllowRegister) {
+      return res.status(403).json({ error: '当前未开放自主注册，请联系管理员' });
+    }
+
+    const [cntRows] = await pool.query('SELECT COUNT(*) AS cnt FROM local_users');
+    if (Number(cntRows[0].cnt) === 0) {
+      return res.status(400).json({ error: '请先初始化管理员账号' });
+    }
+
+    const { username, password, nickname, email } = req.body || {};
+    const cleanUsername = String(username || '').trim();
+    if (!validateUsername(cleanUsername)) {
+      return res.status(400).json({ error: '用户名须为 3-32 位字母、数字、下划线、点或短横线' });
+    }
+    const pwdCheck = validatePasswordStrength(password);
+    if (!pwdCheck.valid) {
+      return res.status(400).json({ error: pwdCheck.error });
+    }
+
+    const passwordHash = await hashPassword(password);
+    const cleanNick = nickname ? String(nickname).trim().slice(0, 64) : cleanUsername;
+    const cleanEmail = email ? String(email).trim().slice(0, 255) : null;
+
+    const [ins] = await pool.query(
+      "INSERT INTO local_users (username, password_hash, nickname, email, role) VALUES (?, ?, ?, ?, 'user')",
+      [cleanUsername, passwordHash, cleanNick, cleanEmail]
+    );
+
+    await ensureWhitelistEntry(ins.insertId, {
+      username: cleanUsername,
+      nickname: cleanNick,
+      email: cleanEmail
+    });
+
+    res.status(201).json({
+      message: '注册申请已提交，请等待管理员在「用户管理」中审批',
+      status: 'pending'
+    });
+  } catch (err) {
+    if (err && err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: '该用户名已被占用' });
+    }
+    console.error('本地注册失败:', err.message);
+    res.status(500).json({ error: '注册失败，请稍后重试' });
+  }
+});
+
+// 修改本地密码
+router.post('/local/password', authMiddleware, ensureLocalAuthEnabled, async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!currentPassword) {
+      return res.status(400).json({ error: '请输入当前密码' });
+    }
+    const pwdCheck = validatePasswordStrength(newPassword);
+    if (!pwdCheck.valid) {
+      return res.status(400).json({ error: pwdCheck.error });
+    }
+
+    const [rows] = await pool.query(
+      'SELECT id, password_hash FROM local_users WHERE id = ? LIMIT 1',
+      [req.user.id]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ error: '本地账号不存在' });
+    }
+
+    const ok = await verifyPassword(currentPassword, rows[0].password_hash);
+    if (!ok) {
+      return res.status(400).json({ error: '当前密码不正确' });
+    }
+
+    const newHash = await hashPassword(newPassword);
+    await pool.query('UPDATE local_users SET password_hash = ? WHERE id = ?', [newHash, req.user.id]);
+    res.json({ message: '密码修改成功' });
+  } catch (err) {
+    console.error('修改密码失败:', err.message);
+    res.status(500).json({ error: '修改密码失败' });
+  }
+});
+
 router.post('/wecom-send', async (req, res) => {
   try {
     // 服务间认证：校验 X-SSO-API-Key 头
     const crypto = require('crypto');
     const apiKey = req.headers['x-sso-api-key'];
-    if (!apiKey || !SSO_API_KEY) {
+    const ssoApiKey = process.env.SSO_API_KEY;
+    if (!apiKey || !ssoApiKey) {
       return res.status(401).json({ success: false, error: '未授权' });
     }
     // 使用常量时间比较防止时序攻击
     const apiKeyBuf = Buffer.from(apiKey);
-    const expectedBuf = Buffer.from(SSO_API_KEY);
+    const expectedBuf = Buffer.from(ssoApiKey);
     if (apiKeyBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(apiKeyBuf, expectedBuf)) {
       return res.status(401).json({ success: false, error: '未授权' });
     }
@@ -489,12 +766,13 @@ router.get('/logout', async (req, res) => {
   res.clearCookie('token', { path: '/' });
   res.clearCookie('refresh_token', { path: '/' });
   res.clearCookie('temp_2fa_token', { path: '/' });
-  if (!OIDC_CLIENT_ID) {
-    return res.redirect('/');
+  const { authMode, oidcClientId, oidcIssuer, oidcPostLogoutUri } = getAppConfig();
+  if (authMode !== 'oidc' || !oidcClientId || !oidcIssuer) {
+    return res.redirect('/login');
   }
-  const endSession = OIDC_ISSUER + '/api/auth/oidc/logout-all'
-    + '?client_id=' + encodeURIComponent(OIDC_CLIENT_ID)
-    + '&post_logout_redirect_uri=' + encodeURIComponent('https://post.lishuo.top/');
+  const endSession = oidcIssuer + '/api/auth/oidc/logout-all'
+    + '?client_id=' + encodeURIComponent(oidcClientId)
+    + '&post_logout_redirect_uri=' + encodeURIComponent(oidcPostLogoutUri);
   res.redirect(endSession);
 });
 
@@ -576,8 +854,20 @@ router.post('/refresh', async (req, res) => {
  */
 router.get('/check', async (req, res) => {
   try {
-    // 用户体系已迁移到auth-service，hasAdmin始终为true
-    const hasAdmin = true;
+    const { authMode, localAllowRegister, authServiceUrl } = getAppConfig();
+    let hasAdmin = true;
+    if (authMode === 'local') {
+      try {
+        const [cntRows] = await pool.query('SELECT COUNT(*) AS cnt FROM local_users');
+        hasAdmin = Number(cntRows[0].cnt) > 0;
+      } catch (e) {
+        hasAdmin = false;
+      }
+    }
+    const securityUrl = authMode === 'oidc' && authServiceUrl
+      ? authServiceUrl + '/security.html'
+      : null;
+    const allowRegister = authMode === 'local' && localAllowRegister;
 
     const token = req.cookies.token;
     let isLoggedIn = false;
@@ -595,14 +885,14 @@ router.get('/check', async (req, res) => {
           if (decoded.sid && await oidcSidRevoked(decoded.sid)) {
             res.clearCookie('token', { path: '/' });
             res.clearCookie('refresh_token', { path: '/' });
-            return res.json({ hasAdmin, isLoggedIn: false, user: null });
+            return res.json({ hasAdmin, isLoggedIn: false, user: null, authMode, allowRegister, securityUrl });
           }
-          // 向认证服务校验用户状态
+          // 校验用户白名单状态
           const status = await validateUserStatus(decoded.id, decoded.username);
           if (!status.valid) {
             res.clearCookie('token', { path: '/' });
             res.clearCookie('refresh_token', { path: '/' });
-            return res.json({ hasAdmin, isLoggedIn: false, user: null });
+            return res.json({ hasAdmin, isLoggedIn: false, user: null, authMode, allowRegister, securityUrl });
           }
 
           isLoggedIn = true;
@@ -614,29 +904,24 @@ router.get('/check', async (req, res) => {
     }
 
     // 2) access Cookie 不存在或已失效时，尝试用 refresh token 静默续签
-    //    注意：access Cookie 的 maxAge 与 JWT 同为 24h，到期后浏览器会直接丢弃
-    //    token Cookie，因此不能只在“cookie 存在但校验失败”时才尝试 refresh。
     if (!isLoggedIn) {
       const refreshToken = req.cookies.refresh_token;
       if (refreshToken) {
         try {
-          // M-2：refresh 验签同样走 issuer 白名单
           const refreshVerify = verifyToken(refreshToken);
           if (!refreshVerify.valid) throw new Error(refreshVerify.error || 'REFRESH_INVALID');
           const refreshDecoded = refreshVerify.decoded;
           if (refreshDecoded.type === 'refresh') {
-            // M-1：refresh 兜底签发前同样校验 sid 撤销
             if (refreshDecoded.sid && await oidcSidRevoked(refreshDecoded.sid)) {
               res.clearCookie('token', { path: '/' });
               res.clearCookie('refresh_token', { path: '/' });
-              return res.json({ hasAdmin, isLoggedIn: false, user: null });
+              return res.json({ hasAdmin, isLoggedIn: false, user: null, authMode, allowRegister, securityUrl });
             }
-            // 先校验认证服务用户状态
             const status = await validateUserStatus(refreshDecoded.id, refreshDecoded.username);
             if (!status.valid) {
               res.clearCookie('token', { path: '/' });
               res.clearCookie('refresh_token', { path: '/' });
-              return res.json({ hasAdmin, isLoggedIn: false, user: null });
+              return res.json({ hasAdmin, isLoggedIn: false, user: null, authMode, allowRegister, securityUrl });
             }
 
             // refresh token 有效，重新签发 access + refresh（滑动续期 30 天）
@@ -656,7 +941,7 @@ router.get('/check', async (req, res) => {
       }
     }
 
-    res.json({ hasAdmin, isLoggedIn, user });
+    res.json({ hasAdmin, isLoggedIn, user, authMode, allowRegister, securityUrl });
   } catch (err) {
     console.error('检查状态失败:', err);
     res.status(500).json({ error: '检查状态失败' });

@@ -14,13 +14,13 @@ const { pool } = require('../config/database');
 const accessCache = new Map();
 const CACHE_TTL = 30 * 1000; // 30秒
 
-// 定期清理过期缓存
+// 定期清理过期缓存（unref 避免阻塞测试进程退出）
 setInterval(function () {
   const now = Date.now();
   for (const [key, data] of accessCache) {
     if (data.expiresAt < now) accessCache.delete(key);
   }
-}, 5 * 60 * 1000);
+}, 5 * 60 * 1000).unref();
 
 /**
  * 查询用户白名单状态（带 30s 缓存）

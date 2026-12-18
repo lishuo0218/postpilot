@@ -16,11 +16,19 @@ import { AuthContext } from './useAuth'
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [authMode, setAuthMode] = useState('oidc');
+  const [hasAdmin, setHasAdmin] = useState(true);
+  const [allowRegister, setAllowRegister] = useState(false);
+  const [securityUrl, setSecurityUrl] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const checkAuth = useCallback(async () => {
     try {
       const data = await api('/api/auth/check');
+      setAuthMode(data.authMode === 'local' ? 'local' : 'oidc');
+      setHasAdmin(data.hasAdmin !== false);
+      setAllowRegister(!!data.allowRegister);
+      setSecurityUrl(data.securityUrl || null);
       if (data.isLoggedIn) {
         setUser(data.user);
         setIsLoggedIn(true);
@@ -48,6 +56,10 @@ export function AuthProvider({ children }) {
   const value = {
     user,
     isLoggedIn,
+    authMode,
+    hasAdmin,
+    allowRegister,
+    securityUrl,
     loading,
     refresh,
     login,

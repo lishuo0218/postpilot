@@ -181,15 +181,52 @@ function computeSolarTermDates(year) {
   return dates;
 }
 
-// 获取祝福邮件模板内容
+// 构建通用内置节日祝福模板（当本地未放置自定义 HTML 模板文件时兜底使用）
+function buildBuiltinHolidayTemplate(def) {
+  var title = def ? def.name : '节日祝福';
+  var greeting = (def && def.greeting) ? def.greeting : '顺遂安康';
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="zh-CN">',
+    '<head>',
+    '  <meta charset="UTF-8">',
+    '  <meta name="viewport" content="width=device-width, initial-scale=1.0">',
+    '  <title>' + title + '祝福</title>',
+    '</head>',
+    '<body style="margin:0;padding:24px 12px;background:#f4f6fb;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'PingFang SC\',\'Microsoft YaHei\',sans-serif;color:#1f2937;">',
+    '  <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 8px 30px rgba(15,23,42,0.08);">',
+    '    <div style="background:linear-gradient(135deg,#4f46e5,#6366f1);padding:32px 24px;text-align:center;color:#ffffff;">',
+    '      <div style="font-size:13px;opacity:0.85;letter-spacing:2px;">POSTPILOT GREETING</div>',
+    '      <h1 style="margin:10px 0 0;font-size:26px;font-weight:700;">' + title + '快乐</h1>',
+    '    </div>',
+    '    <div style="padding:32px 28px;line-height:1.8;font-size:15px;">',
+    '      <p style="margin:0 0 16px;">亲爱的 {{recipient_name}}：</p>',
+    '      <p style="margin:0 0 16px;">值此<strong>' + title + '</strong>来临之际，谨致以最诚挚的问候，祝您与家人<strong>' + greeting + '</strong>，万事胜意！</p>',
+    '      <p style="margin:24px 0 0;color:#6b7280;font-size:13px;">此致<br>敬祝安好</p>',
+    '    </div>',
+    '  </div>',
+    '</body>',
+    '</html>'
+  ].join('\n');
+}
+
+// 获取祝福邮件模板内容（优先读取磁盘私有模板；缺失时使用内置通用模板兜底）
 function getTemplateContent(templateFile) {
-  var templatePath = path.join(__dirname, '..', '..', '祝福邮件模板', templateFile);
+  var safeFile = path.basename(String(templateFile || ''));
+  if (!safeFile || !safeFile.endsWith('.html')) return null;
+
+  var templatePath = path.join(__dirname, '..', '..', '祝福邮件模板', safeFile);
   try {
     if (fs.existsSync(templatePath)) {
       return fs.readFileSync(templatePath, 'utf-8');
     }
   } catch (e) {
-    console.error('读取模板文件失败:', templateFile, e.message);
+    console.error('读取模板文件失败:', safeFile, e.message);
+  }
+
+  var def = HOLIDAY_DEFINITIONS.find(function (d) { return d.template === safeFile; });
+  if (def || safeFile === 'email_template.html') {
+    return buildBuiltinHolidayTemplate(def);
   }
   return null;
 }
@@ -686,10 +723,12 @@ async function sendHolidayGreeting(userId, holidayKey, def) {
   };
 }
 
-// 导出供 scheduler 使用
+// 导出供 scheduler / app 静态兜底 / 测试使用
 module.exports = {
   router: router,
   HOLIDAY_DEFINITIONS: HOLIDAY_DEFINITIONS,
   getHolidayDate: getHolidayDate,
+  getTemplateContent: getTemplateContent,
+  buildBuiltinHolidayTemplate: buildBuiltinHolidayTemplate,
   sendHolidayGreeting: sendHolidayGreeting
 };

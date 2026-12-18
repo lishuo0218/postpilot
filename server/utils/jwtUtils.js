@@ -8,13 +8,7 @@
  */
 
 const jwt = require('jsonwebtoken');
-
-// 受信任的 issuer 白名单（2026-09-23 审计 P-06 收紧：verify 不再接受任意 issuer）
-// - post.lishuo.top: 本系统签发
-// - lishuo.top: 跨系统接入方（共享 POSTOFFICE_JWT_SECRET 签发）
-const TRUSTED_ISSUERS = (process.env.JWT_TRUSTED_ISSUERS || 'post.lishuo.top,lishuo.top')
-  .split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-const SELF_ISSUER = process.env.JWT_ISSUER || 'post.lishuo.top';
+const { getAppConfig } = require('../config/appConfig');
 
 // 受信任的 JWT Secret 列表（按优先级排序）
 function getTrustedSecrets() {
@@ -53,9 +47,10 @@ function signToken(payload, options = {}) {
     throw new Error('JWT_SECRET 未配置');
   }
   
+  const { jwtIssuer } = getAppConfig();
   const defaults = {
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-    issuer: process.env.JWT_ISSUER || 'post.lishuo.top'
+    issuer: jwtIssuer
   };
   
   return jwt.sign(payload, secret, { ...defaults, ...options });
@@ -67,9 +62,10 @@ function signToken(payload, options = {}) {
  * @returns {string} JWT Token
  */
 function signAccessToken(payload) {
+  const { jwtIssuer } = getAppConfig();
   return signToken(payload, {
     expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '15m',
-    issuer: 'post.lishuo.top'
+    issuer: jwtIssuer
   });
 }
 
@@ -79,6 +75,7 @@ function signAccessToken(payload) {
  * @returns {string} JWT Token
  */
 function signRefreshToken(payload) {
+  const { jwtIssuer } = getAppConfig();
   // 载荷需完整携带 role/sid 等：刷新时直接据此签发 access token，缺失 role 会被回退为最低权限，
   // 缺失 sid 则刷出的 token 脱离 Back-Channel Logout 撤销链路
   return signToken(
@@ -93,7 +90,7 @@ function signRefreshToken(payload) {
     },
     {
       expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
-      issuer: 'post.lishuo.top'
+      issuer: jwtIssuer
     }
   );
 }
@@ -108,6 +105,7 @@ function verifyToken(token) {
     return { valid: false, error: 'Token 为空' };
   }
   
+  const { jwtIssuer, jwtTrustedIssuers } = getAppConfig();
   const secrets = getTrustedSecrets();
   const errors = [];
   
@@ -118,15 +116,15 @@ function verifyToken(token) {
       // P-06：issuer 必须存在且在白名单内（2026-10-17 收紧：移除"无 iss 视为旧格式"兼容，
       // 存量无 iss token 的 7d refresh TTL 早已自然过期）
       const iss = decoded.iss;
-      if (!iss || !TRUSTED_ISSUERS.includes(iss)) {
+      if (!iss || !jwtTrustedIssuers.includes(iss)) {
         errors.push({ system, error: iss ? '不受信任的 issuer: ' + iss : '缺少 issuer 声明' });
         continue;
       }
 
-      // P-06：跨系统 Token（非本系统签发）必须声明 aud=post.lishuo.top 且 crossSystem=true
-      if (iss !== SELF_ISSUER) {
+      // P-06：跨系统 Token（非本系统签发）必须声明 aud=<本系统 issuer> 且 crossSystem=true
+      if (iss !== jwtIssuer) {
         const aud = Array.isArray(decoded.aud) ? decoded.aud : [decoded.aud];
-        if (!aud.includes(SELF_ISSUER) || decoded.crossSystem !== true) {
+        if (!aud.includes(jwtIssuer) || decoded.crossSystem !== true) {
           errors.push({ system, error: '跨系统 Token 缺少 aud/crossSystem 声明 (iss=' + iss + ')' });
           continue;
         }

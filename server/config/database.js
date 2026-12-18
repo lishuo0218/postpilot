@@ -769,6 +769,29 @@ async function initDatabase() {
       VALUES (1, 'approved', 1)
     `);
 
+    // ====== 本地账密登录用户表（AUTH_MODE=local 时使用）======
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS local_users (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        username VARCHAR(64) NOT NULL UNIQUE,
+        password_hash VARCHAR(255) NOT NULL,
+        nickname VARCHAR(128) DEFAULT NULL,
+        email VARCHAR(255) DEFAULT NULL,
+        role VARCHAR(32) NOT NULL DEFAULT 'user',
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
+    // ====== OIDC 非数字 sub 映射表（兼容 Keycloak / Authentik 等 UUID sub）======
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS oidc_subject_map (
+        sub VARCHAR(191) PRIMARY KEY,
+        user_id INT NOT NULL UNIQUE,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
     // ====== 新版全能个人知识库表结构 & 旧版数据平滑迁移 ======
     await initKnowledgeTables(connection);
     await migrateLegacyKnowledgeData(connection);

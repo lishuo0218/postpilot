@@ -1,0 +1,49 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-postpilot_root_change_me}
+      MYSQL_DATABASE: ${DB_NAME:-post_office}
+      MYSQL_USER: ${DB_USER:-postpilot}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-postpilot_db_change_me}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  postpilot:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "${PORT:-2269}:2269"
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 2269
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: ${DB_USER:-postpilot}
+      DB_PASSWORD: ${DB_PASSWORD:-postpilot_db_change_me}
+      DB_NAME: ${DB_NAME:-post_office}
+      JWT_SECRET: ${JWT_SECRET:-replace_with_openssl_rand_base64_32}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:2269}
+      TRACKING_BASE_URL: ${TRACKING_BASE_URL:-http://localhost:2269}
+      AUTH_MODE: ${AUTH_MODE:-local}
+      LOCAL_ALLOW_REGISTER: ${LOCAL_ALLOW_REGISTER:-true}
+      MTLS_ENABLED: ${MTLS_ENABLED:-false}
+    volumes:
+      - uploads_data:/app/uploads
+      - certs_data:/app/certs
+
+volumes:
+  mysql_data:
+  uploads_data:
+  certs_data:

@@ -103,7 +103,7 @@ async function runTests() {
   if (!allPassed) {
     console.log('\n故障排除:');
     if (!result1.success) {
-      console.log('- 检查 post.lishuo.top HTTPS 服务是否已启动');
+      console.log('- 检查 PostPilot HTTPS (mTLS) 服务是否已启动');
       console.log('- 检查客户端证书是否正确配置');
     }
     if (result2.success) {

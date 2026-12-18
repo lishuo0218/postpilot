@@ -8,7 +8,11 @@ require('dotenv').config({ path: require('path').join(__dirname, '../../.env') }
 const { pool } = require('../config/database');
 const axios = require('axios');
 
-const AUTH_SERVICE_URL = process.env.AUTH_SERVICE_URL || 'https://auth.ubte.cn';
+const AUTH_SERVICE_URL = (process.env.AUTH_SERVICE_URL || '').replace(/\/+$/, '');
+if (!AUTH_SERVICE_URL) {
+  console.error('请先在环境变量中配置 AUTH_SERVICE_URL');
+  process.exit(1);
+}
 const SSO_API_KEY = process.env.SSO_API_KEY;
 
 // 所有包含 user_id 列的表

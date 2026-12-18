@@ -29,6 +29,7 @@ const ApiTokensPage = lazy(() => import('./pages/ApiTokens'));
 const UsersPage = lazy(() => import('./pages/Users'));
 const FullMessagePage = lazy(() => import('./pages/FullMessage'));
 const DraftsPage = lazy(() => import('./pages/Drafts'));
+const LoginPage = lazy(() => import('./pages/Login'));
 
 /**
  * 兼容旧版带 .html 后缀的企业微信推送链接
@@ -52,7 +53,8 @@ export default function App() {
       <ToastProvider>
         <Suspense fallback={<Spinner />}>
           <Routes>
-            {/* 公开路由：完整消息（签名链接访问，不需要登录） */}
+            {/* 公开路由：完整消息（签名链接访问，不需要登录）与本地登录页 */}
+            <Route path="/login" element={<LoginPage />} />
             <Route path="/full-message" element={<FullMessagePage />} />
             {/* 兼容旧版 /full-message.html 链接，保留 query 参数 */}
             <Route path="/full-message.html" element={<LegacyRedirect to="/full-message" />} />

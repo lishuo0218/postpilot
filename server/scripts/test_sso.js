@@ -98,29 +98,31 @@ async function testMtlsAuth() {
 async function testJwtToken() {
   console.log('\n===== 测试2: JWT Token 签发和验证 =====');
   
-  // 模拟 lishuo.top 签发的 Token
-  const lishuoSecret = process.env.LISHUO_JWT_SECRET;
-  if (!lishuoSecret) {
-    console.log('LISHUO_JWT_SECRET 未配置，跳过此测试');
+  // 模拟受信任外部系统签发的 Token
+  const peerSecret = process.env.PEER_JWT_SECRET;
+  const peerIssuer = process.env.PEER_JWT_ISSUER || 'portal.example.com';
+  const selfIssuer = process.env.JWT_ISSUER || 'mail.example.com';
+  if (!peerSecret) {
+    console.log('PEER_JWT_SECRET 未配置，跳过此测试');
     return false;
   }
   
-  // 使用 lishuo.top 的 Secret 签发 Token
+  // 使用受信任系统的 Secret 签发 Token
   const testUser = {
     id: 1,
     username: 'admin',
     nickname: '管理员',
-    email: 'admin@lishuo.top',
+    email: 'admin@example.com',
     role: 'admin'
   };
   
   const token = jwt.sign(
     { ...testUser, type: 'access' },
-    lishuoSecret,
-    { expiresIn: '15m', issuer: 'lishuo.top' }
+    peerSecret,
+    { expiresIn: '15m', issuer: peerIssuer }
   );
   
-  console.log('已签发测试 Token (使用 lishuo.top secret)');
+  console.log(`已签发测试 Token (issuer=${peerIssuer})`);
   
   // 使用 Token 访问 SSO 验证接口
   const postData = JSON.stringify({ token });
@@ -166,21 +168,21 @@ async function testCrossSystemToken() {
     return false;
   }
   
-  // 模拟 lishuo.top 使用 POSTOFFICE_JWT_SECRET 签发跨系统 Token
-  const crossSystemSecret = process.env.LISHUO_JWT_SECRET; // lishuo.top 使用这个 secret
+  // 模拟受信任外部系统使用本系统 JWT_SECRET 签发跨系统 Token
+  const peerIssuer = process.env.PEER_JWT_ISSUER || 'portal.example.com';
+  const selfIssuer = process.env.JWT_ISSUER || 'mail.example.com';
   const testUser = {
     id: 1,
     username: 'admin',
     nickname: '管理员',
-    email: 'admin@lishuo.top',
+    email: 'admin@example.com',
     role: 'admin'
   };
   
-  // lishuo.top 使用 POSTOFFICE_JWT_SECRET 签发
   const crossToken = jwt.sign(
     { ...testUser, type: 'access', crossSystem: true },
-    postofficeSecret, // 使用 post.lishuo.top 的 secret
-    { expiresIn: '15m', issuer: 'lishuo.top', audience: 'post.lishuo.top' }
+    postofficeSecret,
+    { expiresIn: '15m', issuer: peerIssuer, audience: selfIssuer }
   );
   
   console.log('已签发跨系统 Token');
