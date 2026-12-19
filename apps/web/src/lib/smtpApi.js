@@ -60,6 +60,19 @@ export async function setDefaultSmtp(id) {
 }
 
 /**
+ * 保存前测试收发连接（支持新建草稿或编辑中的配置）
+ * @param {Object} data { config_id?, host, port, secure, username, password?, imap_host?, imap_port?, imap_secure? }
+ * @returns {Promise<{ok: boolean, smtp: Object, imap: Object}>}
+ */
+export async function testDraftConnection(data) {
+  return api('/api/smtp/test-draft', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+}
+
+/**
  * 测试 SMTP 连接
  * @param {number} id 配置 ID
  */

@@ -178,6 +178,25 @@
   flex-wrap: wrap;
 }
 
+.cardErrorHint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 16px 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--danger, #e53e3e) 8%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--danger, #e53e3e) 22%, var(--line));
+  color: var(--danger, #c53030);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+
+.cardErrorHint svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
 /* ---------- AI 配置区 ---------- */
 .presetRow {
   display: flex;

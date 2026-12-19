@@ -8,6 +8,7 @@ const { startIdleForUser, stopIdleForAccount } = require('../services/inboxIdle'
 const { createSmtpTransport } = require('../utils/smtpTransport');
 const { assertPublicImapHost, assertPublicSmtpHost } = require('../utils/netGuard');
 const { sanitizeDisplayName } = require('../utils/smtpTransport');
+const { classifyMailError } = require('../utils/mailErrorHelper');
 
 const router = express.Router();
 
@@ -247,6 +248,123 @@ router.put('/:id/default', async (req, res) => {
   }
 });
 
+// 保存前测试未保存（或编辑中）的邮箱收发连接
+router.post('/test-draft', async (req, res) => {
+  try {
+    const { config_id, username, password, secure, imap_host, imap_port, imap_secure } = req.body;
+    let { host, port } = req.body;
+
+    if (!host || !port || !username) {
+      return res.status(400).json({ error: '请先填写邮箱地址和服务器信息' });
+    }
+
+    let plainPassword = password || '';
+    if (!plainPassword && config_id) {
+      const [rows] = await pool.query(
+        'SELECT password_encrypted, encryption_iv FROM smtp_configs WHERE id = ? AND user_id = ?',
+        [config_id, req.user.id]
+      );
+      if (rows.length === 0) {
+        return res.status(404).json({ error: '邮箱配置不存在' });
+      }
+      plainPassword = decrypt(rows[0].password_encrypted, rows[0].encryption_iv);
+    }
+
+    if (!plainPassword) {
+      return res.status(400).json({ error: '请输入授权码或应用专用密码' });
+    }
+
+    // SMTP 参数与 SSRF 校验
+    let outbound;
+    try {
+      outbound = await validateSmtpOutbound({ host, port });
+    } catch (guardErr) {
+      return res.status(400).json({ error: guardErr.message });
+    }
+    host = outbound.host;
+    port = outbound.port;
+
+    const hasImap = Boolean(imap_host && String(imap_host).trim());
+    const cleanImapHost = hasImap ? String(imap_host).trim() : '';
+    const cleanImapPort = imap_port ? parseInt(imap_port, 10) : 993;
+
+    if (hasImap) {
+      try {
+        await assertPublicImapHost(cleanImapHost);
+      } catch (guardErr) {
+        return res.status(400).json({ error: guardErr.message });
+      }
+      if (!Number.isInteger(cleanImapPort) || cleanImapPort < 1 || cleanImapPort > 65535) {
+        return res.status(400).json({ error: 'IMAP 端口必须是 1-65535 之间的整数' });
+      }
+    }
+
+    const { encrypted, iv } = encrypt(plainPassword);
+
+    const testSmtpTask = async () => {
+      let transporter;
+      try {
+        transporter = await createSmtpTransport({
+          host,
+          port,
+          secure: secure ? 1 : 0,
+          username: String(username).trim(),
+          password_encrypted: encrypted,
+          encryption_iv: iv,
+        }, { connectionTimeout: 12000, greetingTimeout: 12000, socketTimeout: 15000 });
+        await transporter.verify();
+        return { ok: true, error: null };
+      } catch (err) {
+        return { ok: false, error: classifyMailError(err, 'smtp') };
+      } finally {
+        if (transporter) {
+          try { transporter.close(); } catch { /* ignore */ }
+        }
+      }
+    };
+
+    const testImapTask = async () => {
+      if (!hasImap) return { ok: true, skipped: true, error: null };
+      const { createImapClient, gracefulLogout } = require('../utils/imapClient');
+      let client;
+      try {
+        client = createImapClient({
+          host: cleanImapHost,
+          port: cleanImapPort,
+          secure: imap_secure === undefined ? true : Boolean(imap_secure),
+          auth: {
+            user: String(username).trim(),
+            pass: plainPassword,
+          },
+          logger: false,
+        }, '[IMAP预检 ' + String(username).trim() + ']');
+        await client.connect();
+        await client.mailboxOpen('INBOX');
+        await client.mailboxClose();
+        await gracefulLogout(client);
+        return { ok: true, skipped: false, error: null };
+      } catch (err) {
+        if (client) {
+          try { await gracefulLogout(client); } catch { /* ignore */ }
+        }
+        return { ok: false, skipped: false, error: classifyMailError(err, 'imap') };
+      }
+    };
+
+    const [smtpResult, imapResult] = await Promise.all([testSmtpTask(), testImapTask()]);
+    const ok = smtpResult.ok && imapResult.ok;
+
+    res.json({
+      ok,
+      smtp: smtpResult,
+      imap: imapResult,
+    });
+  } catch (err) {
+    console.error('邮箱预检测试失败:', err);
+    res.status(500).json({ error: '连接检测失败，请稍后重试' });
+  }
+});
+
 router.post('/test/:id', async (req, res) => {
   try {
     const [configs] = await pool.query(
@@ -265,16 +383,18 @@ router.post('/test/:id', async (req, res) => {
     try {
       transporter = await createSmtpTransport(config);
     } catch (transportErr) {
-      return res.status(400).json({ error: 'SMTP连接测试失败: ' + transportErr.message });
+      const info = classifyMailError(transportErr, 'smtp');
+      return res.status(400).json({ error: info.summary, hint: info.hint, code: info.code, raw: info.raw });
     }
 
     await transporter.verify();
     transporter.close();
 
-    res.json({ message: 'SMTP连接测试成功' });
+    res.json({ message: '发信 (SMTP) 连接正常' });
   } catch (err) {
     console.error('SMTP测试失败:', err);
-    res.status(400).json({ error: 'SMTP连接测试失败: ' + err.message });
+    const info = classifyMailError(err, 'smtp');
+    res.status(400).json({ error: info.summary, hint: info.hint, code: info.code, raw: info.raw });
   }
 });
 
@@ -293,7 +413,7 @@ router.post('/test-imap/:id', async (req, res) => {
     const config = configs[0];
 
     if (!config.imap_host) {
-      return res.status(400).json({ error: '未配置IMAP服务器地址' });
+      return res.status(400).json({ error: '未配置收信 (IMAP) 服务器地址' });
     }
 
     // SSRF 防护：拒绝连接内网/保留地址
@@ -322,10 +442,11 @@ router.post('/test-imap/:id', async (req, res) => {
     await client.mailboxClose();
     await gracefulLogout(client);
 
-    res.json({ message: 'IMAP连接测试成功' });
+    res.json({ message: '收信 (IMAP) 连接正常' });
   } catch (err) {
     console.error('IMAP测试失败:', err);
-    res.status(400).json({ error: 'IMAP连接测试失败: ' + err.message });
+    const info = classifyMailError(err, 'imap');
+    res.status(400).json({ error: info.summary, hint: info.hint, code: info.code, raw: info.raw });
   }
 });
 

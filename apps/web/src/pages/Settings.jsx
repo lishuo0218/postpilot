@@ -1,12 +1,13 @@
 import { api } from '../lib/api';
-import { changeAddress, mailProvider } from '../lib/mailProviders';
-import { Segments } from '../components/Segments'
+import { detectProviderFromConfig } from '../lib/mailProviders';
+import { Segments } from '../components/Segments';
+import { MailBindWizard } from '../components/MailBindWizard';
 /**
  * 系统配置页面
  *
- * 三部分：SMTP 配置管理 + AI 模型配置 + 企业微信推送配置
- * - SMTP 配置 CRUD（卡片网格 + Drawer 编辑）
- * - SMTP / IMAP 连接测试
+ * 三部分：邮箱账号管理 + AI 模型配置 + 企业微信推送配置
+ * - 邮箱账号卡片网格 + 分步绑定向导
+ * - 一键收发连接测试与友好状态展示
  * - AI 模型配置（API Key / API 地址 / 模型名 + 预设服务商 + 测试连接）
  * - 企业微信推送配置
  */
@@ -18,19 +19,15 @@ import { Icon } from '../components/Icon';
 import { Spinner } from '../components/Spinner';
 import { EmptyState } from '../components/EmptyState';
 import { Badge } from '../components/Badge';
-import { Drawer } from '../components/Drawer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormField, Input } from '../components/FormField';
 import { Select } from '../components/Select';
 import { useToast } from '../lib/useToast';
 import {
   fetchSmtpConfigs,
-  createSmtpConfig,
-  updateSmtpConfig,
   deleteSmtpConfig,
   setDefaultSmtp,
-  testSmtpConnection,
-  testImapConnection,
+  testDraftConnection,
   fetchWecomPushSettings,
   saveWecomPushSettings,
   testWecomPush,
@@ -61,15 +58,12 @@ export default function SettingsPage() {
   /* ---------- 编辑 ---------- */
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState(null);
-  const [form, setForm] = useState(emptyForm());
-  const provider = !editingConfig && mailProvider(form.username);
   const atLimit = quota?.mailboxes.limit != null && configs.length >= quota.mailboxes.limit;
-  const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  /* ---------- 测试中状态 ---------- */
-  const [testingSmtp, setTestingSmtp] = useState(null);
-  const [testingImap, setTestingImap] = useState(null);
+  /* ---------- 测试中状态与结果 ---------- */
+  const [testingId, setTestingId] = useState(null);
+  const [testResults, setTestResults] = useState({});
 
   /* ---------- AI 配置 ---------- */
   const [aiConfig, setAiConfig] = useState(null); // { configured, config? }
@@ -138,112 +132,64 @@ export default function SettingsPage() {
     loadWecomSettings();
   }, [loadConfigs, loadAiConfig, loadWecomSettings]);
 
-  /* ---------- SMTP 编辑 ---------- */
+  /* ---------- 邮箱编辑 ---------- */
   const openNew = () => {
     setEditingConfig(null);
-    setForm(emptyForm());
     setDrawerOpen(true);
   };
 
   const openEdit = (config) => {
     setEditingConfig(config);
-    setForm({
-      name: config.name || '',
-      host: config.host || '',
-      port: config.port || '',
-      username: config.username || '',
-      password: '',
-      secure: config.secure === 1,
-      sender_name: config.sender_name || '',
-      imap_host: config.imap_host || '',
-      imap_port: config.imap_port || 993,
-      imap_secure: config.imap_secure === undefined ? true : config.imap_secure === 1,
-    });
     setDrawerOpen(true);
-  };
-
-  const handleSave = async () => {
-    if (!form.name.trim()) { toast.error('配置名称不能为空'); return; }
-    if (!form.host.trim()) { toast.error('SMTP 主机不能为空'); return; }
-    if (!form.port) { toast.error('SMTP 端口不能为空'); return; }
-    if (!form.username.trim()) { toast.error('用户名不能为空'); return; }
-    if (!editingConfig && !form.password) { toast.error('密码不能为空'); return; }
-
-    const payload = {
-      name: form.name.trim(),
-      host: form.host.trim(),
-      port: Number(form.port),
-      username: form.username.trim(),
-      secure: form.secure,
-      sender_name: form.sender_name.trim() || undefined,
-      imap_host: form.imap_host.trim() || undefined,
-      imap_port: form.imap_port ? Number(form.imap_port) : undefined,
-      imap_secure: form.imap_secure,
-    };
-    if (form.password) payload.password = form.password;
-
-    setSaving(true);
-    try {
-      if (editingConfig) {
-        await updateSmtpConfig(editingConfig.id, payload);
-        toast.success('配置已更新');
-      } else {
-        await createSmtpConfig(payload);
-        toast.success('邮箱已保存，可在账号卡片测试收发连接');
-      }
-      setDrawerOpen(false);
-      loadConfigs();
-    } catch (err) {
-      toast.error(err.message || '保存配置失败');
-    } finally {
-      setSaving(false);
-    }
   };
 
   const handleDelete = async () => {
     if (!editingConfig) return;
     try {
       await deleteSmtpConfig(editingConfig.id);
-      toast.success('配置已删除');
+      toast.success('邮箱已删除');
       setDeleteOpen(false);
       setDrawerOpen(false);
       loadConfigs();
     } catch (err) {
-      toast.error(err.message || '删除配置失败');
+      toast.error(err.message || '删除邮箱失败');
     }
   };
 
   const handleSetDefault = async (id) => {
     try {
       await setDefaultSmtp(id);
-      toast.success('已设为默认');
+      toast.success('已设为默认发件邮箱');
       loadConfigs();
     } catch (err) {
       toast.error(err.message || '设置默认失败');
     }
   };
 
-  const handleTestSmtp = async (id) => {
-    setTestingSmtp(id);
+  const handleTestAccount = async (config) => {
+    setTestingId(config.id);
     try {
-      await testSmtpConnection(id);
-      toast.success('SMTP 连接测试成功');
+      const res = await testDraftConnection({
+        config_id: config.id,
+        host: config.host,
+        port: config.port,
+        secure: config.secure === 1,
+        username: config.username,
+        imap_host: config.imap_host || undefined,
+        imap_port: config.imap_port || 993,
+        imap_secure: config.imap_secure === undefined ? true : config.imap_secure === 1,
+      });
+      setTestResults((prev) => ({ ...prev, [config.id]: res }));
+      if (res.ok) {
+        toast.success(`「${config.name}」收发连接正常`);
+      } else {
+        const failedPart = !res.smtp?.ok ? res.smtp?.error : res.imap?.error;
+        toast.error(failedPart?.summary || '连接检测失败，请查看卡片提示');
+      }
     } catch (err) {
-      toast.error(err.message || 'SMTP 连接测试失败');
+      toast.error(err.message || '连接检测失败');
     } finally {
-      setTestingSmtp(null);
-    }
-  };
-
-  const handleTestImap = async (id) => {
-    setTestingImap(id);
-    try {
-      await testImapConnection(id);
-      toast.success('IMAP 连接测试成功');
-    } catch (err) {
-      toast.error(err.message || 'IMAP 连接测试失败');
-    } finally {
-      setTestingImap(null);
+      setTestingId(null);
     }
   };
 
@@ -418,11 +364,11 @@ export default function SettingsPage() {
           <div className={styles.sectionBody}>
             <EmptyState
               icon="mail"
-              title="绑定第一个邮箱"
-              description="输入邮箱地址和授权码。QQ、网易和 Gmail 等常用邮箱可自动填写服务器设置。"
+              title="绑定你的第一个邮箱"
+              description="只需选择邮箱类型、填写授权码，系统会自动完成服务器配置和收发验证。"
               action={
                 <Button variant="primary" size="sm" icon="plus" disabled={atLimit} onClick={openNew}>
-                  添加邮箱
+                  绑定邮箱
                 </Button>
               }
             />
@@ -436,10 +382,9 @@ export default function SettingsPage() {
                   config={c}
                   onEdit={() => openEdit(c)}
                   onSetDefault={() => handleSetDefault(c.id)}
-                  onTestSmtp={() => handleTestSmtp(c.id)}
-                  onTestImap={() => handleTestImap(c.id)}
-                  testingSmtp={testingSmtp === c.id}
-                  testingImap={testingImap === c.id}
+                  onTest={() => handleTestAccount(c)}
+                  testing={testingId === c.id}
+                  testResult={testResults[c.id]}
                 />
               ))}
             </div>
@@ -668,134 +613,23 @@ export default function SettingsPage() {
         )}
       </section>
 
-      {/* ============ 编辑抽屉 ============ */}
-      <Drawer
+      {/* ============ 绑定 / 编辑邮箱向导 ============ */}
+      <MailBindWizard
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title={editingConfig ? '编辑邮箱' : '绑定邮箱'}
-        size="lg"
-        footer={
-          <>
-            {editingConfig && (
-              <Button variant="danger" onClick={() => setDeleteOpen(true)}>
-                删除
-              </Button>
-            )}
-            <Button variant="ghost" onClick={() => setDrawerOpen(false)}>取消</Button>
-            <Button variant="primary" onClick={handleSave} loading={saving}>
-              保存
-            </Button>
-          </>
-        }
-      >
-        <div className={`${styles.formBody} ${styles.mailForm}`}>
-          <FormField label="邮箱地址或登录名" required hint={provider ? <span className={styles.detected}><Icon name="check" size={14} />{provider.label} · 已自动填写收发服务器</span> : '自建邮箱可在下方填写服务器信息。'}>
-            <Input autoFocus autoComplete="username" value={form.username} placeholder="name@qq.com"
-              onChange={e => setForm(editingConfig ? { ...form, username: e.target.value } : changeAddress(form, e.target.value))} />
-          </FormField>
-          <FormField label="授权码或应用专用密码" required={!editingConfig}
-            hint={editingConfig ? '留空表示不修改' : provider?.hint || '请使用邮箱服务商提供的客户端凭据。'}>
-            <Input type="password" autoComplete="new-password" value={form.password} placeholder="输入授权码"
-              onChange={e => setForm({ ...form, password: e.target.value })} />
-          </FormField>
-          <details className={styles.advanced} key={provider?.host || 'custom'} open={!provider}>
-            <summary><Icon name="settings" size={16} />高级设置<span>账号名称与收发服务器</span><Icon name="chevronDown" size={16} /></summary>
-          <div className={styles.formSection}>
-            <h4 className={styles.formSectionTitle}>
-              <Icon name="send" size={15} /> SMTP 发信设置
-            </h4>
-            <FormField label="配置名称" required>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="如：工作邮箱"
-                maxLength={100}
-              />
-            </FormField>
-            <div className={styles.formRow}>
-              <FormField label="SMTP 主机" required>
-                <Input
-                  value={form.host}
-                  onChange={(e) => setForm({ ...form, host: e.target.value })}
-                  placeholder="smtp.example.com"
-                />
-              </FormField>
-              <FormField label="端口" required>
-                <Input
-                  type="number"
-                  value={form.port}
-                  onChange={(e) => setForm({ ...form, port: e.target.value })}
-                  placeholder="465"
-                />
-              </FormField>
-            </div>
-            <div className={styles.formRow}>
-              <FormField label="发件人显示名">
-                <Input
-                  value={form.sender_name}
-                  onChange={(e) => setForm({ ...form, sender_name: e.target.value })}
-                  placeholder="张三"
-                />
-              </FormField>
-              <FormField label="SSL/TLS 加密">
-                <label className={styles.switch}>
-                  <input
-                    type="checkbox"
-                    checked={form.secure}
-                    onChange={(e) => setForm({ ...form, secure: e.target.checked })}
-                  />
-                  <span className={styles.slider} />
-                </label>
-              </FormField>
-            </div>
-          </div>
+        editingConfig={editingConfig}
+        onSaved={loadConfigs}
+        onRequestDelete={() => setDeleteOpen(true)}
+        toast={toast}
+      />
 
-          <div className={styles.formSection}>
-            <h4 className={styles.formSectionTitle}>
-              <Icon name="inbox" size={15} /> IMAP 收信设置
-            </h4>
-            <p className={styles.formHint}>
-              配置 IMAP 后可自动收取该账号的邮件
-            </p>
-            <div className={styles.formRow}>
-              <FormField label="IMAP 主机">
-                <Input
-                  value={form.imap_host}
-                  onChange={(e) => setForm({ ...form, imap_host: e.target.value })}
-                  placeholder="imap.example.com"
-                />
-              </FormField>
-              <FormField label="端口">
-                <Input
-                  type="number"
-                  value={form.imap_port}
-                  onChange={(e) => setForm({ ...form, imap_port: e.target.value })}
-                  placeholder="993"
-                />
-              </FormField>
-            </div>
-            <FormField label="SSL/TLS 加密">
-              <label className={styles.switch}>
-                <input
-                  type="checkbox"
-                  checked={form.imap_secure}
-                  onChange={(e) => setForm({ ...form, imap_secure: e.target.checked })}
-                />
-                <span className={styles.slider} />
-              </label>
-            </FormField>
-          </div>
-          </details>
-        </div>
-      </Drawer>
-
-      {/* ============ 确认删除 SMTP ============ */}
+      {/* ============ 确认删除邮箱 ============ */}
       <ConfirmDialog
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
         onConfirm={handleDelete}
-        title="删除 SMTP 配置"
-        message={`确定要删除配置「${editingConfig?.name}」吗？此操作不可撤销。`}
+        title="删除邮箱"
+        message={`确定要删除邮箱「${editingConfig?.name}」吗？此操作不可撤销。`}
         confirmText="删除"
         tone="danger"
       />
@@ -814,28 +648,48 @@ export default function SettingsPage() {
   );
 }
 
-/* ---------- SMTP 卡片 ---------- */
+/* ---------- 邮箱卡片 ---------- */
 
 function SmtpCard({
   config,
   onEdit,
   onSetDefault,
-  onTestSmtp,
-  onTestImap,
-  testingSmtp,
-  testingImap,
+  onTest,
+  testing,
+  testResult,
 }) {
+  const provider = detectProviderFromConfig(config);
+  const failedError = testResult && !testResult.ok
+    ? (!testResult.smtp?.ok ? testResult.smtp?.error : testResult.imap?.error)
+    : null;
+
   return (
     <div className={styles.card}>
       <div className={styles.cardHeader}>
-        <div className={styles.cardIcon}>
-          <Icon name="mail" size={18} />
-        </div>
+        {provider ? (
+          <div
+            className={styles.cardIcon}
+            style={{ background: provider.badgeColor, color: '#fff', fontWeight: 700, fontSize: 12 }}
+            aria-hidden="true"
+          >
+            {provider.badgeText}
+          </div>
+        ) : (
+          <div className={styles.cardIcon}>
+            <Icon name="mail" size={18} />
+          </div>
+        )}
         <div className={styles.cardInfo}>
           <div className={styles.cardName}>
             {config.name}
             {config.is_default === 1 && (
               <Badge variant="primary" size="xs">默认</Badge>
+            )}
+            {testResult?.ok && (
+              <Badge variant="success" size="xs" dot>连接正常</Badge>
+            )}
+            {testResult && !testResult.ok && (
+              <Badge variant="danger" size="xs" dot>连接异常</Badge>
             )}
           </div>
           <div className={styles.cardEmail}>{config.username}</div>
@@ -846,16 +700,23 @@ function SmtpCard({
       </div>
 
       <div className={styles.cardMeta}>
-        <span className={styles.metaItem}>
+        <span className={styles.metaItem} title={`发信服务器：${config.host}:${config.port}`}>
           <Icon name="send" size={12} />
-          {config.host}:{config.port}
-          {config.secure === 1 && <Badge variant="success" size="xs">SSL</Badge>}
+          支持发信
         </span>
-        {config.imap_host && (
+        {config.imap_host ? (
+          <span className={styles.metaItem} title={`收信服务器：${config.imap_host}:${config.imap_port}`}>
+            <Icon name="inbox" size={12} />
+            支持收信
+          </span>
+        ) : (
           <span className={styles.metaItem}>
             <Icon name="inbox" size={12} />
-            {config.imap_host}:{config.imap_port}
+            仅发信
           </span>
+        )}
+        {config.secure === 1 && (
+          <Badge variant="neutral" size="xs">加密</Badge>
         )}
         {config.sender_name && (
           <span className={styles.metaItem}>
@@ -865,52 +726,41 @@ function SmtpCard({
         )}
       </div>
 
+      {failedError && (
+        <div className={styles.cardErrorHint}>
+          <Icon name="alertTriangle" size={13} />
+          <span>{failedError.summary}：{failedError.hint}</span>
+        </div>
+      )}
+
       <div className={styles.cardFooter}>
-        {config.is_default !== 1 && (
+        {config.is_default !== 1 ? (
           <button className={styles.linkBtn} onClick={onSetDefault}>
             设为默认
           </button>
+        ) : (
+          <span />
         )}
         <div className={styles.cardActions}>
           <Button
             variant="outline"
             size="sm"
-            icon="send"
-            onClick={onTestSmtp}
-            loading={testingSmtp}
+            icon="check"
+            onClick={onTest}
+            loading={testing}
           >
-            测试 SMTP
+            测试收发
           </Button>
-          {config.imap_host && (
-            <Button
-              variant="outline"
-              size="sm"
-              icon="inbox"
-              onClick={onTestImap}
-              loading={testingImap}
-            >
-              测试 IMAP
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="settings"
+            onClick={onEdit}
+          >
+            管理
+          </Button>
         </div>
       </div>
     </div>
   );
-}
-
-/* ---------- 工具 ---------- */
-
-function emptyForm() {
-  return {
-    name: '',
-    host: '',
-    port: '',
-    username: '',
-    password: '',
-    secure: true,
-    sender_name: '',
-    imap_host: '',
-    imap_port: 993,
-    imap_secure: true,
-  };
 }
