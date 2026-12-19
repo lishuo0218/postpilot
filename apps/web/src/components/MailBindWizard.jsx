@@ -5,6 +5,7 @@ import { Icon } from './Icon';
 import { Spinner } from './Spinner';
 import { Badge } from './Badge';
 import { FormField, Input } from './FormField';
+import { MailProviderIcon } from './MailProviderIcon';
 import {
   PROVIDER_PRESETS,
   getProviderById,
@@ -473,13 +474,7 @@ export function MailBindWizard({
                 className={`${styles.providerCard} ${selectedPresetId === preset.id ? styles.providerCardSelected : ''}`}
                 onClick={() => handlePickPreset(preset)}
               >
-                <span
-                  className={styles.providerBadge}
-                  style={{ background: preset.badgeColor }}
-                  aria-hidden="true"
-                >
-                  {preset.badgeText}
-                </span>
+                <MailProviderIcon providerId={preset.id} size={36} />
                 <span className={styles.providerCardText}>
                   <span className={styles.providerName}>{preset.shortLabel}</span>
                   <span className={styles.providerSub}>自动配置</span>
@@ -538,13 +533,7 @@ export function MailBindWizard({
             <div className={styles.selectedBanner}>
               <div className={styles.selectedInfo}>
                 {activePreset ? (
-                  <span
-                    className={styles.providerBadge}
-                    style={{ background: activePreset.badgeColor }}
-                    aria-hidden="true"
-                  >
-                    {activePreset.badgeText}
-                  </span>
+                  <MailProviderIcon providerId={activePreset.id} size={36} />
                 ) : (
                   <span className={`${styles.providerBadge} ${styles.providerBadgeCustom}`} aria-hidden="true">
                     <Icon name="settings" size={16} />

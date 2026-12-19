@@ -2,6 +2,7 @@ import { api } from '../lib/api';
 import { detectProviderFromConfig } from '../lib/mailProviders';
 import { Segments } from '../components/Segments';
 import { MailBindWizard } from '../components/MailBindWizard';
+import { MailProviderIcon } from '../components/MailProviderIcon';
 /**
  * 系统配置页面
  *
@@ -666,19 +667,7 @@ function SmtpCard({
   return (
     <div className={styles.card}>
       <div className={styles.cardHeader}>
-        {provider ? (
-          <div
-            className={styles.cardIcon}
-            style={{ background: provider.badgeColor, color: '#fff', fontWeight: 700, fontSize: 12 }}
-            aria-hidden="true"
-          >
-            {provider.badgeText}
-          </div>
-        ) : (
-          <div className={styles.cardIcon}>
-            <Icon name="mail" size={18} />
-          </div>
-        )}
+        <MailProviderIcon providerId={provider?.id} size={36} />
         <div className={styles.cardInfo}>
           <div className={styles.cardName}>
             {config.name}
