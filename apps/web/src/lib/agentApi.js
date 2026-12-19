@@ -3,6 +3,8 @@
  *
  * 对应后端路由：/api/ai/agent（SSE）
  * 事件：
+ * - response_start: {}                         新一轮模型回复
+ * - delta:       { content }                    正文增量
  * - progress:    { message }                     进度提示
  * - tool_start:  { id, name, label, arguments }  工具开始
  * - tool_result: { id, name, label, success, needsConfirmation, summary, askUser? } 工具结束
@@ -12,25 +14,7 @@
  */
 
 import { buildSsoLoginUrl } from './api';
-
-function parseEventBlock(rawEvent) {
-  let eventType = '';
-  const dataLines = [];
-  const lines = rawEvent.split('\n');
-  for (const line of lines) {
-    if (line.startsWith('event:')) {
-      eventType = line.slice(6).trim();
-    } else if (line.startsWith('data:')) {
-      dataLines.push(line.slice(5).trim());
-    }
-  }
-  if (!eventType || dataLines.length === 0) return null;
-  try {
-    return { eventType, data: JSON.parse(dataLines.join('\n')) };
-  } catch {
-    return null;
-  }
-}
+import { readSse } from '../../../shared/sse.mjs';
 
 /**
  * 发起 Agent 对话
@@ -39,12 +23,14 @@ function parseEventBlock(rawEvent) {
  * @param {Function} [options.onProgress]
  * @param {Function} [options.onToolStart]
  * @param {Function} [options.onToolResult]
+ * @param {Function} [options.onDelta]
+ * @param {Function} [options.onResponseStart]
  * @param {Function} [options.onFinal]
  * @param {AbortSignal} [options.signal]
  * @returns {Promise<Object|null>} final 事件数据
  */
 export async function agentChatStream(messages, options = {}) {
-  const { onProgress, onToolStart, onToolResult, onFinal, signal } = options;
+  const { onProgress, onToolStart, onToolResult, onFinal, onDelta, onResponseStart, signal } = options;
 
   const res = await fetch('/api/ai/agent', {
     method: 'POST',
@@ -75,13 +61,20 @@ export async function agentChatStream(messages, options = {}) {
     throw new Error('浏览器不支持流式响应');
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
   let finalResult = null;
+  let completed = false;
 
   function handleEvent(eventType, data) {
     switch (eventType) {
+      case 'response_start':
+        onResponseStart?.();
+        break;
+      case 'delta':
+        if (typeof data.content === 'string') onDelta?.(data.content);
+        break;
+      case 'done':
+        completed = true;
+        break;
       case 'progress':
         if (onProgress && data.message) onProgress(data.message);
         break;
@@ -102,25 +95,11 @@ export async function agentChatStream(messages, options = {}) {
     }
   }
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-
-    let sepIdx;
-    while ((sepIdx = buffer.indexOf('\n\n')) !== -1) {
-      const rawEvent = buffer.slice(0, sepIdx);
-      buffer = buffer.slice(sepIdx + 2);
-      const parsed = parseEventBlock(rawEvent);
-      if (parsed) handleEvent(parsed.eventType, parsed.data);
-    }
+  for await (const frame of readSse(res.body)) {
+    signal?.throwIfAborted();
+    handleEvent(frame.event, JSON.parse(frame.data));
+    if (completed) break;
   }
-
-  if (buffer.trim()) {
-    const parsed = parseEventBlock(buffer);
-    if (parsed) handleEvent(parsed.eventType, parsed.data);
-  }
-
+  if (!completed || !finalResult) throw new Error('回答中断，请重试');
   return finalResult;
 }

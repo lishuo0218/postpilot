@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- 全局 AI 助手改为通过 SSE 实时显示模型回答，保留工具执行进度，并支持停止生成时取消模型请求。
+
+### Fixed
+- 处理 SSE 中文分片、连接中断与停止后残留片段；容器镜像包含前后端共用的流解析模块。
+
 ## [1.0.0] - 2026-12-18
 
 首个正式开源版本。

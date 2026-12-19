@@ -242,6 +242,12 @@ export default function AssistantPage({ ref, visible }) {
       try {
         const result = await agentChatStream([...history, userMsg], {
           signal: controller.signal,
+          onResponseStart: () => {
+            updateLast((last) => ({ ...last, content: '', progress: '' }));
+          },
+          onDelta: (content) => {
+            updateLast((last) => ({ ...last, content: last.content + content, progress: '' }));
+          },
           onProgress: (message) => {
             updateLast((last) => ({ ...last, progress: message }));
           },

@@ -7,6 +7,7 @@ COPY apps/server/package.json ./apps/server/package.json
 COPY apps/web/package.json ./apps/web/package.json
 RUN npm ci
 
+COPY apps/shared/ ./apps/shared/
 COPY apps/web/ ./apps/web/
 RUN npm run build
 
@@ -20,6 +21,7 @@ COPY apps/server/package.json ./apps/server/package.json
 COPY apps/web/package.json ./apps/web/package.json
 RUN npm ci --workspace @postpilot/server --omit=dev && npm cache clean --force
 
+COPY apps/shared/ ./apps/shared/
 COPY apps/server/ ./apps/server/
 COPY certs/README.md ./certs/README.md
 COPY --from=web-builder /app/public ./public

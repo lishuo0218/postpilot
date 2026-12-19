@@ -6,6 +6,7 @@
  */
 
 const { pool } = require('../config/database');
+const { readAgentCompletion } = require('./agentCompletion');
 const { decrypt } = require('../utils/encryption');
 const { createSmtpTransport, buildFromAddress } = require('../utils/smtpTransport');
 const { syncReadStatusToServer, deleteEmailsFromServer } = require('./inboxSync');
@@ -1830,10 +1831,13 @@ async function runAgentLoop(userId, userMessage, context) {
   messages.push({ role: 'user', content: userMessage });
 
   for (let iteration = 0; iteration < MAX_AGENT_ITERATIONS; iteration++) {
+    context.signal?.throwIfAborted();
+    if (context.onResponseStart) await context.onResponseStart();
     let response;
     try {
       response = await fetch(aiConfig.baseUrl + '/v1/chat/completions', {
         method: 'POST',
+      signal: context.signal,
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ' + aiConfig.apiKey
@@ -1843,10 +1847,12 @@ async function runAgentLoop(userId, userMessage, context) {
           messages: messages,
           tools: TOOLS,
           temperature: 0.3,
-          max_tokens: 2000
+          max_tokens: 2000,
+          stream: !!context.onDelta
         })
       });
     } catch (err) {
+      if (context.signal?.aborted || context.onDelta) throw err;
       console.error('Agent API调用失败:', err.message);
       return { type: 'text', content: 'AI服务暂时不可用，请稍后再试。' };
     }
@@ -1857,21 +1863,21 @@ async function runAgentLoop(userId, userMessage, context) {
 
       // 如果是 function calling 不支持的错误，回退到普通对话
       if (response.status === 400 && errorText.indexOf('function') !== -1) {
-        return await runFallbackChat(aiConfig, messages);
+        return await runFallbackChat(aiConfig, messages, context);
       }
 
       return { type: 'text', content: 'AI服务暂时不可用，请稍后再试。' };
     }
 
-    let data;
+    let assistantMessage;
     try {
-      data = await response.json();
+      assistantMessage = await readAgentCompletion(response, context.onDelta);
     } catch (err) {
+      if (context.signal?.aborted || context.onDelta) throw err;
       console.error('Agent API响应解析失败:', err.message);
       return { type: 'text', content: 'AI服务响应异常，请稍后再试。' };
     }
 
-    const assistantMessage = data.choices && data.choices[0] && data.choices[0].message;
     if (!assistantMessage) {
       return { type: 'text', content: 'AI服务返回异常，请稍后再试。' };
     }
@@ -1882,6 +1888,7 @@ async function runAgentLoop(userId, userMessage, context) {
     // 检查是否有工具调用
     if (assistantMessage.tool_calls && assistantMessage.tool_calls.length > 0) {
       for (const toolCall of assistantMessage.tool_calls) {
+        context.signal?.throwIfAborted();
         const toolName = toolCall.function.name;
         let toolArgs;
         try {
@@ -1916,6 +1923,7 @@ async function runAgentLoop(userId, userMessage, context) {
           } catch (err) {}
         }
 
+        context.signal?.throwIfAborted();
         // 执行工具
         const handler = TOOL_HANDLERS[toolName];
         let result;
@@ -1988,7 +1996,7 @@ async function runAgentLoop(userId, userMessage, context) {
 /**
  * 回退到普通对话（当 function calling 不可用时）
  */
-async function runFallbackChat(aiConfig, messages) {
+async function runFallbackChat(aiConfig, messages, context = {}) {
   try {
     // 移除 tools 参数，使用普通对话
     const plainMessages = messages.map(function (m) {
@@ -2000,6 +2008,7 @@ async function runFallbackChat(aiConfig, messages) {
 
     const response = await fetch(aiConfig.baseUrl + '/v1/chat/completions', {
       method: 'POST',
+      signal: context.signal,
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + aiConfig.apiKey
@@ -2009,7 +2018,7 @@ async function runFallbackChat(aiConfig, messages) {
         messages: plainMessages,
         temperature: 0.3,
         max_tokens: 2000,
-        stream: false
+        stream: !!context.onDelta
       })
     });
 
@@ -2017,10 +2026,11 @@ async function runFallbackChat(aiConfig, messages) {
       return { type: 'text', content: 'AI服务暂时不可用，请使用指令操作。回复「帮助」查看指令列表。' };
     }
 
-    const data = await response.json();
-    const content = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+    const message = await readAgentCompletion(response, context.onDelta);
+    const content = message?.content || '';
     return { type: 'text', content: content.trim() || '抱歉，我暂时无法处理你的请求。' };
   } catch (err) {
+    if (context.signal?.aborted || context.onDelta) throw err;
     return { type: 'text', content: 'AI服务暂时不可用，请使用指令操作。回复「帮助」查看指令列表。' };
   }
 }

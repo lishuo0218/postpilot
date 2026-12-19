@@ -1069,7 +1069,7 @@ BCC:
 
 // ====== Agent 工具调用对话（网页端） ======
 // 复用 agentEngine 的 ReAct 循环，把工具执行过程通过 SSE 实时推给前端
-// 事件：progress / tool_start / tool_result / final / done / error
+// 事件：response_start / delta / progress / tool_start / tool_result / final / done / error
 router.post('/agent', async (req, res) => {
   const body = req.body || {};
   const messages = body.messages;
@@ -1083,6 +1083,11 @@ router.post('/agent', async (req, res) => {
   if (!lastUserMessage || lastUserMessage.role !== 'user' || !lastUserMessage.content) {
     return res.status(400).json({ error: '最后一条消息必须是用户消息' });
   }
+
+  const controller = new AbortController();
+  const onClose = () => controller.abort();
+  res.on('close', onClose);
+  let heartbeat;
 
   try {
     const [configs] = await pool.query(
@@ -1113,16 +1118,18 @@ router.post('/agent', async (req, res) => {
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no'
     });
 
-    let closed = false;
-    req.on('close', function () { closed = true; });
+    res.flushHeaders();
+    heartbeat = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded) res.write(': heartbeat\n\n');
+    }, 15000);
 
     function send(event, data) {
-      if (closed) return;
+      if (controller.signal.aborted || res.destroyed || res.writableEnded) return;
       res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
     }
 
@@ -1132,6 +1139,9 @@ router.post('/agent', async (req, res) => {
       .map(function (m) { return { role: m.role, content: m.content || '' }; });
 
     const result = await runAgentLoop(req.user.id, lastUserMessage.content, {
+      signal: controller.signal,
+      onResponseStart: async function () { send('response_start', {}); },
+      onDelta: async function (content) { send('delta', { content }); },
       conversationHistory: history,
       recentEmails: recentEmails,
       unreadCount: unreadCount,
@@ -1165,6 +1175,7 @@ router.post('/agent', async (req, res) => {
       );
     }
   } catch (err) {
+    if (controller.signal.aborted) return;
     console.error('Agent对话失败:', err);
     if (res.headersSent) {
       try {
@@ -1174,6 +1185,9 @@ router.post('/agent', async (req, res) => {
     } else {
       res.status(500).json({ error: 'Agent 执行失败：' + err.message });
     }
+  } finally {
+    clearInterval(heartbeat);
+    res.off('close', onClose);
   }
 });
 
