@@ -1,3 +1,4 @@
+const { isUserAllowed } = require('./userAccess');
 const { pool } = require('../config/database');
 const { createSmtpTransport, buildFromAddress } = require('../utils/smtpTransport');
 
@@ -52,6 +53,7 @@ async function getDefaultSmtpConfig(userId) {
  * @returns {Promise<{success: boolean, error?: string}>}
  */
 async function forwardInboxEmail(userId, inboxEmailId, forwardToEmail) {
+  if (!await isUserAllowed(userId)) throw new Error('账号未获准访问');
   // 获取邮件详情
   const [emails] = await pool.query(
     'SELECT * FROM inbox_emails WHERE id = ? AND user_id = ?',

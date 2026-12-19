@@ -763,6 +763,20 @@ async function initDatabase() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
 
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS beta_invites (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        code_hash CHAR(64) NOT NULL UNIQUE,
+        suffix CHAR(6) NOT NULL,
+        created_by INT NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        expires_at DATETIME NOT NULL,
+        used_by INT DEFAULT NULL,
+        used_at DATETIME DEFAULT NULL,
+        revoked_at DATETIME DEFAULT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
     // 预置管理员（user 1，存量数据归属者）为已批准
     await connection.query(`
       INSERT IGNORE INTO allowed_users (user_id, status, approved_by)

@@ -25,7 +25,7 @@ async function fetchInboxAttachmentBuffer(userId, emailId, attIndex) {
   const [emails] = await pool.query(
     'SELECT e.uid, e.message_id, e.subject, e.from_email, e.from_name, e.attachments, ' +
     's.imap_host, s.imap_port, s.imap_secure, s.username, s.password_encrypted, s.encryption_iv ' +
-    'FROM inbox_emails e LEFT JOIN smtp_configs s ON e.smtp_config_id = s.id WHERE e.id = ? AND e.user_id = ?',
+    'FROM inbox_emails e LEFT JOIN smtp_configs s ON e.smtp_config_id = s.id AND e.user_id = s.user_id WHERE e.id = ? AND e.user_id = ?',
     [emailId, userId]
   );
 

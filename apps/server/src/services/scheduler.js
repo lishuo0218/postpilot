@@ -1,3 +1,4 @@
+const { isUserAllowed } = require('./userAccess');
 const path = require('path');
 const fs = require('fs');
 const { pool } = require('../config/database');
@@ -165,6 +166,7 @@ async function executeTask(logId) {
     }
 
     // 获取SMTP配置
+    if (!await isUserAllowed(log.user_id)) throw new Error('账号未获准访问');
     const [configs] = await pool.query(
       'SELECT * FROM smtp_configs WHERE id = ? AND user_id = ?',
       [log.smtp_config_id, log.user_id]

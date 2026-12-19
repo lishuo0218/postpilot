@@ -75,6 +75,11 @@ function GlobalSearch() {
 }
 
 export function AppShell() {
+  const { user } = useAuth()
+  return <AccountShell key={user.id} />
+}
+
+function AccountShell() {
   const { user, authMode, securityUrl } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()

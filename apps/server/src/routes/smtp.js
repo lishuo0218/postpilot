@@ -1,3 +1,4 @@
+const { insertResource, usage } = require('../services/beta');
 const express = require('express');
 const { pool } = require('../config/database');
 const { encrypt, decrypt } = require('../utils/encryption');
@@ -53,6 +54,17 @@ async function rebuildUserIdle(userId) {
   }
 }
 
+router.get('/quota', async (req, res) => {
+  try {
+    const [mailboxes, inbox, sent, tokens] = await Promise.all(
+      ['mailboxes', 'inbox', 'sent', 'tokens'].map(key => usage(pool, req.user.id, key))
+    );
+    res.json({ mailboxes, inbox, sent, tokens });
+  } catch {
+    res.status(500).json({ error: '读取配额失败' });
+  }
+});
+
 router.get('/', async (req, res) => {
   try {
     const [configs] = await pool.query(
@@ -97,7 +109,7 @@ router.post('/', async (req, res) => {
 
     const { encrypted, iv } = encrypt(password);
 
-    const [result] = await pool.query(
+    const [result] = await insertResource(req.user.id, 'mailboxes',
       'INSERT INTO smtp_configs (user_id, name, host, port, username, sender_name, password_encrypted, encryption_iv, secure, imap_host, imap_port, imap_secure) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [req.user.id, name, host, port, username, sender_name || null, encrypted, iv, secure ? 1 : 0, imap_host || null, imap_port || 993, imap_secure === undefined ? 1 : (imap_secure ? 1 : 0)]
     );
@@ -109,6 +121,7 @@ router.post('/', async (req, res) => {
 
     res.json({ message: 'SMTP配置添加成功', id: result.insertId });
   } catch (err) {
+    if (err.code === 'QUOTA_FULL') return res.status(409).json({ error: err.message, code: err.code });
     console.error('添加SMTP配置失败:', err);
     res.status(500).json({ error: '添加SMTP配置失败' });
   }

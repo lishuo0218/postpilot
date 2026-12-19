@@ -1,3 +1,4 @@
+import { Invites } from "./Invites";
 import { Segments } from '../components/Segments'
 /**
  * 用户管理页面（仅管理员可见）
@@ -123,6 +124,7 @@ export default function UsersPage() {
         }
       />
 
+      <Invites />
       <div className="control-line">
         <Segments label="审批状态" value={filter} onChange={setFilter}
           options={[[ 'all','全部'],['pending','待审批'],['approved','已批准'],['blocked','已拉黑']]}/>

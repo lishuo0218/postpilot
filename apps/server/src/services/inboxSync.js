@@ -1,3 +1,5 @@
+const { isUserAllowed } = require('./userAccess');
+const { insertResource, fitSyncBatch } = require('./beta');
 const { ImapFlow } = require('imapflow');
 const { createImapClient, gracefulLogout } = require('../utils/imapClient');
 const { simpleParser } = require('mailparser');
@@ -19,6 +21,7 @@ const syncingUsers = new Set();
  * 拉取所有配置了 IMAP 的 SMTP 账号
  */
 async function syncUserInbox(userId) {
+  if (!await isUserAllowed(userId)) return { skipped: true };
   if (syncingUsers.has(userId)) {
     console.log('用户 ' + userId + ' 正在同步中，跳过本次');
     return { skipped: true };
@@ -122,7 +125,7 @@ async function updateSyncStatus(userId, status, errorMsg) {
  * @param {number} smtpConfigId
  * @returns {Promise<{cleared: boolean}>} cleared=true 表示检测到 UIDVALIDITY 变更并已清空本地数据
  */
-async function ensureUidValidity(client, smtpConfigId) {
+async function ensureUidValidity(client, smtpConfigId, userId) {
   let serverUidValidity = null;
   if (client.mailbox && client.mailbox.uidValidity !== undefined && client.mailbox.uidValidity !== null) {
     // imapflow 返回 BigInt；UIDVALIDITY 按 RFC 是 32 位值，Number 安全
@@ -130,21 +133,22 @@ async function ensureUidValidity(client, smtpConfigId) {
   }
 
   const [rows] = await pool.query(
-    'SELECT imap_uidvalidity FROM smtp_configs WHERE id = ?',
-    [smtpConfigId]
+    'SELECT imap_uidvalidity FROM smtp_configs WHERE id = ? AND user_id = ?',
+    [smtpConfigId, userId]
   );
-  const stored = rows.length > 0 ? rows[0].imap_uidvalidity : null;
+  if (!rows.length) throw new Error('邮箱不可用');
+  const stored = rows[0].imap_uidvalidity;
 
   if (stored !== null && stored !== undefined && serverUidValidity !== null && stored !== serverUidValidity) {
     console.error('检测到 UIDVALIDITY 变更 (configId=' + smtpConfigId + '，旧=' + stored + '，新=' + serverUidValidity + ')，清空本地邮件待全量重拉');
-    await pool.query('DELETE FROM inbox_emails WHERE smtp_config_id = ?', [smtpConfigId]);
-    await pool.query('UPDATE smtp_configs SET imap_uidvalidity = ? WHERE id = ?', [serverUidValidity, smtpConfigId]);
+    await pool.query('DELETE FROM inbox_emails WHERE smtp_config_id = ? AND user_id = ?', [smtpConfigId, userId]);
+    await pool.query('UPDATE smtp_configs SET imap_uidvalidity = ? WHERE id = ? AND user_id = ?', [serverUidValidity, smtpConfigId, userId]);
     return { cleared: true };
   }
 
   if (stored === null || stored === undefined) {
     if (serverUidValidity !== null) {
-      await pool.query('UPDATE smtp_configs SET imap_uidvalidity = ? WHERE id = ?', [serverUidValidity, smtpConfigId]);
+      await pool.query('UPDATE smtp_configs SET imap_uidvalidity = ? WHERE id = ? AND user_id = ?', [serverUidValidity, smtpConfigId, userId]);
     }
   }
 
@@ -180,7 +184,7 @@ async function syncOneAccount(userId, config, rangeDays) {
     const lock = await client.getMailboxLock('INBOX');
     try {
       // 校验 UIDVALIDITY，变更时清空本地数据触发全量重拉
-      await ensureUidValidity(client, config.id);
+      await ensureUidValidity(client, config.id, userId);
 
       // 构造搜索条件：rangeDays 为 0 时拉取全部，否则按天数限制
       let searchCriteria;
@@ -204,8 +208,8 @@ async function syncOneAccount(userId, config, rangeDays) {
       // 不能只看 MAX(uid)：本地删除最新邮件或某次拉取失败后，MAX(uid) 会回退/断档，
       // 导致已入库邮件被重复下载，或失败批次里的缺口 UID 被永久跳过。
       const [existingRows] = await pool.query(
-        'SELECT uid FROM inbox_emails WHERE smtp_config_id = ? AND uid IS NOT NULL',
-        [config.id]
+        'SELECT uid FROM inbox_emails WHERE smtp_config_id = ? AND uid IS NOT NULL AND user_id = ?',
+        [config.id, userId]
       );
       const existingUidSet = new Set(existingRows.map(function (r) { return Number(r.uid); }));
       let newUids = uids.filter(function (u) { return !existingUidSet.has(Number(u)); });
@@ -241,8 +245,8 @@ async function storeEmail(userId, smtpConfigId, msg, parsed) {
 
   // 检查是否已存在
   const [existing] = await pool.query(
-    'SELECT id FROM inbox_emails WHERE smtp_config_id = ? AND uid = ?',
-    [smtpConfigId, uid]
+    'SELECT id FROM inbox_emails WHERE smtp_config_id = ? AND uid = ? AND user_id = ?',
+    [smtpConfigId, uid, userId]
   );
   if (existing.length > 0) return false;
 
@@ -269,7 +273,7 @@ async function storeEmail(userId, smtpConfigId, msg, parsed) {
   const receivedAt = msg.internalDate || parsed.date || new Date();
 
   try {
-    const [result] = await pool.query(
+    const [result] = await insertResource(userId, 'inbox',
       'INSERT INTO inbox_emails (user_id, smtp_config_id, message_id, uid, from_email, from_name, to_email, cc_email, subject, body_text, body_html, attachments, is_read, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         userId,
@@ -321,6 +325,7 @@ const OVERSIZE_PLACEHOLDER = '[该邮件超过同步大小限制，仅同步了�
  * @returns {Promise<{newCount: number, newEmailIds: number[]}>}
  */
 async function fetchAndStoreMessages(client, userId, smtpConfigId, newUids, tag, isRunning) {
+  newUids = await fitSyncBatch(userId, 'inbox', newUids);
   const logTag = tag || '[IMAP]';
   let newCount = 0;
   const newEmailIds = [];
@@ -361,6 +366,7 @@ async function fetchAndStoreMessages(client, userId, smtpConfigId, newUids, tag,
             if (stored.id) newEmailIds.push(stored.id);
           }
         } catch (parseErr) {
+          if (parseErr.code === 'QUOTA_FULL') return { newCount, newEmailIds };
           console.error(logTag + ' 解析邮件失败 (uid=' + msg.uid + '):', parseErr.message);
         }
       }
@@ -388,6 +394,7 @@ async function fetchAndStoreMessages(client, userId, smtpConfigId, newUids, tag,
         }
         console.warn(logTag + ' 邮件超过大小限制，仅存元信息 (uid=' + meta.uid + ', size=' + meta.size + ' 字节)');
       } catch (stubErr) {
+        if (stubErr.code === 'QUOTA_FULL') return { newCount, newEmailIds };
         console.error(logTag + ' 存储超大邮件元信息失败 (uid=' + meta.uid + '):', stubErr.message);
       }
     }
@@ -415,8 +422,8 @@ async function syncReadStatusFromServer(client, userId, smtpConfigId, uids) {
       // 只把服务器已读的同步到本地（不把本地未读反向覆盖服务器已读）
       if (isRead === 1) {
         await pool.query(
-          'UPDATE inbox_emails SET is_read = 1 WHERE smtp_config_id = ? AND uid = ? AND is_read = 0',
-          [smtpConfigId, msg.uid]
+          'UPDATE inbox_emails SET is_read = 1 WHERE smtp_config_id = ? AND uid = ? AND is_read = 0 AND user_id = ?',
+          [smtpConfigId, msg.uid, userId]
         );
       }
     }
@@ -431,7 +438,7 @@ async function syncReadStatusFromServer(client, userId, smtpConfigId, uids) {
  */
 async function syncReadStatusToServer(userId, emailId, isRead) {
   const [rows] = await pool.query(
-    'SELECT e.*, s.imap_host, s.imap_port, s.imap_secure, s.username, s.password_encrypted, s.encryption_iv FROM inbox_emails e JOIN smtp_configs s ON e.smtp_config_id = s.id WHERE e.id = ? AND e.user_id = ?',
+    'SELECT e.*, s.imap_host, s.imap_port, s.imap_secure, s.username, s.password_encrypted, s.encryption_iv FROM inbox_emails e JOIN smtp_configs s ON e.smtp_config_id = s.id AND e.user_id = s.user_id WHERE e.id = ? AND e.user_id = ?',
     [emailId, userId]
   );
 
@@ -502,7 +509,7 @@ async function batchSyncReadStatusToServer(userId, emailIds, isRead) {
 
   const placeholders = emailIds.map(function () { return '?'; }).join(',');
   const [rows] = await pool.query(
-    'SELECT e.id, e.uid, e.smtp_config_id, s.imap_host, s.imap_port, s.imap_secure, s.username, s.password_encrypted, s.encryption_iv FROM inbox_emails e JOIN smtp_configs s ON e.smtp_config_id = s.id WHERE e.id IN (' + placeholders + ') AND e.user_id = ?',
+    'SELECT e.id, e.uid, e.smtp_config_id, s.imap_host, s.imap_port, s.imap_secure, s.username, s.password_encrypted, s.encryption_iv FROM inbox_emails e JOIN smtp_configs s ON e.smtp_config_id = s.id AND e.user_id = s.user_id WHERE e.id IN (' + placeholders + ') AND e.user_id = ?',
     emailIds.concat([userId])
   );
 
@@ -583,7 +590,7 @@ async function deleteEmailsFromServer(userId, emailIds) {
 
   const placeholders = emailIds.map(function () { return '?'; }).join(',');
   const [rows] = await pool.query(
-    'SELECT e.id, e.uid, e.smtp_config_id, s.imap_host, s.imap_port, s.imap_secure, s.username, s.password_encrypted, s.encryption_iv FROM inbox_emails e JOIN smtp_configs s ON e.smtp_config_id = s.id WHERE e.id IN (' + placeholders + ') AND e.user_id = ?',
+    'SELECT e.id, e.uid, e.smtp_config_id, s.imap_host, s.imap_port, s.imap_secure, s.username, s.password_encrypted, s.encryption_iv FROM inbox_emails e JOIN smtp_configs s ON e.smtp_config_id = s.id AND e.user_id = s.user_id WHERE e.id IN (' + placeholders + ') AND e.user_id = ?',
     emailIds.concat([userId])
   );
 

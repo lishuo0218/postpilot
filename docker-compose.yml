@@ -38,6 +38,10 @@ services:
       TRACKING_BASE_URL: ${TRACKING_BASE_URL:-http://localhost:2269}
       AUTH_MODE: ${AUTH_MODE:-local}
       LOCAL_ALLOW_REGISTER: ${LOCAL_ALLOW_REGISTER:-true}
+      QUOTA_MAILBOXES: ${QUOTA_MAILBOXES:-2}
+      QUOTA_INBOX: ${QUOTA_INBOX:-5000}
+      QUOTA_SENT: ${QUOTA_SENT:-5000}
+      QUOTA_TOKENS: ${QUOTA_TOKENS:-10}
       MTLS_ENABLED: ${MTLS_ENABLED:-false}
     volumes:
       - uploads_data:/app/uploads

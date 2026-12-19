@@ -187,7 +187,7 @@ router.get('/emails', async (req, res) => {
 
     // 获取列表（关联 smtp_configs 获取账号名）
     const [emails] = await pool.query(
-      'SELECT e.id, e.smtp_config_id, e.message_id, e.from_email, e.from_name, e.to_email, e.cc_email, e.subject, e.is_read, e.received_at, e.attachments, s.name as account_name, s.username as account_email FROM inbox_emails e LEFT JOIN smtp_configs s ON e.smtp_config_id = s.id ' +
+      'SELECT e.id, e.smtp_config_id, e.message_id, e.from_email, e.from_name, e.to_email, e.cc_email, e.subject, e.is_read, e.received_at, e.attachments, s.name as account_name, s.username as account_email FROM inbox_emails e LEFT JOIN smtp_configs s ON e.smtp_config_id = s.id AND e.user_id = s.user_id ' +
       whereSql + ' ORDER BY e.received_at DESC LIMIT ? OFFSET ?',
       params.concat([pageSize, offset])
     );
@@ -222,7 +222,7 @@ router.get('/emails', async (req, res) => {
 router.get('/emails/:id', async (req, res) => {
   try {
     const [emails] = await pool.query(
-      'SELECT e.*, s.name as account_name, s.username as account_email FROM inbox_emails e LEFT JOIN smtp_configs s ON e.smtp_config_id = s.id WHERE e.id = ? AND e.user_id = ?',
+      'SELECT e.*, s.name as account_name, s.username as account_email FROM inbox_emails e LEFT JOIN smtp_configs s ON e.smtp_config_id = s.id AND e.user_id = s.user_id WHERE e.id = ? AND e.user_id = ?',
       [req.params.id, req.user.id]
     );
 

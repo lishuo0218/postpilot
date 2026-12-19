@@ -1,3 +1,4 @@
+const { isUserAllowed } = require('./userAccess');
 const { createImapClient, gracefulLogout } = require('../utils/imapClient');
 const { pool } = require('../config/database');
 const { decrypt } = require('../utils/encryption');
@@ -35,7 +36,7 @@ async function startIdleScheduler() {
   try {
     // 查询所有开启 IDLE 的用户
     const [settings] = await pool.query(
-      'SELECT user_id FROM inbox_settings WHERE use_idle = 1'
+      'SELECT DISTINCT s.user_id FROM smtp_configs s JOIN allowed_users a ON a.user_id = s.user_id LEFT JOIN inbox_settings i ON i.user_id = s.user_id WHERE a.status = \'approved\' AND s.imap_host IS NOT NULL AND COALESCE(i.use_idle, 1) = 1'
     );
     for (const s of settings) {
       await startIdleForUser(s.user_id);
@@ -61,9 +62,11 @@ function stopIdleScheduler() {
  * @param {number} userId - 用户ID
  */
 async function startIdleForUser(userId) {
+  if (!await isUserAllowed(userId)) return;
   try {
     const [configs] = await pool.query(
-      'SELECT * FROM smtp_configs WHERE user_id = ? AND imap_host IS NOT NULL',
+      `SELECT s.* FROM smtp_configs s LEFT JOIN inbox_settings i ON i.user_id = s.user_id
+       WHERE s.user_id = ? AND s.imap_host IS NOT NULL AND COALESCE(i.use_idle, 1) = 1`,
       [userId]
     );
     for (const config of configs) {
@@ -330,13 +333,18 @@ async function fetchNewEmails(entry, options) {
       return;
     }
 
+    if (!await isUserAllowed(entry.userId)) {
+      stopIdleForUser(entry.userId);
+      return;
+    }
+
     // UIDVALIDITY 校验：检测到变更时已清空本地数据，后续会全量重拉
-    await ensureUidValidity(client, config.id);
+    await ensureUidValidity(client, config.id, entry.userId);
 
     // 本地最大 UID（被清空后为 0）
     const [existing] = await pool.query(
-      'SELECT MAX(uid) as max_uid FROM inbox_emails WHERE smtp_config_id = ?',
-      [config.id]
+      'SELECT MAX(uid) as max_uid FROM inbox_emails WHERE smtp_config_id = ? AND user_id = ?',
+      [config.id, entry.userId]
     );
     const lastUid = (existing[0] && existing[0].max_uid) ? existing[0].max_uid : 0;
 

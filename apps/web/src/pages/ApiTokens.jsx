@@ -5,7 +5,7 @@ import { Segments } from '../components/Segments'
  * - 卡片网格展示所有令牌（名称、App ID、状态、创建/过期/最后使用时间）
  * - 新建令牌（Drawer 表单）→ 创建成功后 Modal 展示明文 token，提示仅显示一次
  * - 启用/禁用切换、删除（二次确认）
- * - 每用户最多 10 个令牌，达到上限时禁用创建按钮
+ * - 按服务端配额限制令牌数量，达到上限时禁用创建按钮
  */
 
 import { useState, useEffect, useCallback } from 'react';
@@ -28,13 +28,13 @@ import {
 } from '../lib/apiTokensApi';
 import styles from './ApiTokens.module.css';
 
-const MAX_TOKENS = 10;
 
 export default function ApiTokensPage() {
   const [filter, setFilter] = useState('all')
   const toast = useToast();
 
   /* ---------- 列表数据 ---------- */
+  const [tokenLimit, setTokenLimit] = useState(10);
   const [tokens, setTokens] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -57,7 +57,8 @@ export default function ApiTokensPage() {
     setLoading(true);
     try {
       const data = await fetchApiTokens();
-      setTokens(data);
+      setTokens(data.tokens);
+      setTokenLimit(data.limit);
     } catch (err) {
       toast.error(err.message || '加载令牌列表失败');
     } finally {
@@ -149,7 +150,7 @@ export default function ApiTokensPage() {
   };
 
   const visible = tokens.filter(t => filter === 'all' || (filter === 'active') === (t.is_active === 1))
-  const atLimit = tokens.length >= MAX_TOKENS;
+  const atLimit = tokens.length >= tokenLimit;
 
   /* ---------- 渲染 ---------- */
   return (
@@ -159,16 +160,16 @@ export default function ApiTokensPage() {
         description="管理外部应用的访问权限。新令牌仅在创建时完整显示一次。"
         actions={
           <div className={styles.headerActions}>
-            <span className={`${styles.count} ${atLimit ? styles.countWarn : ''}`}>
-              {tokens.length}/{MAX_TOKENS}
-            </span>
+            {!loading && <Badge variant={atLimit ? 'warning' : 'neutral'} dot={atLimit}>
+              {atLimit ? '已达上限' : '已用'} {tokens.length} / {tokenLimit}
+            </Badge>}
             <Button
               variant="primary"
               size="sm"
               icon="plus"
               onClick={openNew}
               disabled={atLimit}
-              data-disabled-reason={`最多可保留 ${MAX_TOKENS} 个令牌，请先删除不用的令牌。`}
+              data-disabled-reason={`最多可保留 ${tokenLimit} 个令牌，请先删除不用的令牌。`}
             >
               新建令牌
             </Button>

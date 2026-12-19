@@ -1,3 +1,5 @@
+const { isUserAllowed } = require('./userAccess');
+const { insertResource, fitSyncBatch } = require('./beta');
 const { ImapFlow } = require('imapflow');
 const { createImapClient, gracefulLogout } = require('../utils/imapClient');
 const { simpleParser } = require('mailparser');
@@ -113,6 +115,7 @@ async function refreshAndScheduleSent(userId) {
  * 拉取所有配置了 IMAP 的 SMTP 账号的 Sent 文件夹
  */
 async function syncUserSent(userId) {
+  if (!await isUserAllowed(userId)) return { skipped: true };
   if (sentSyncingUsers.has(userId)) {
     console.log('用户 ' + userId + ' 已发送邮件正在同步中，跳过本次');
     return { skipped: true };
@@ -281,16 +284,16 @@ async function syncOneAccountSent(userId, config, rangeDays) {
       if (rangeDays && rangeDays > 0) {
         // 有限范围：沿用增量逻辑，只拉取 UID 大于本地最大 UID 的新邮件
         const [existing] = await pool.query(
-          'SELECT MAX(uid) as max_uid FROM email_logs WHERE smtp_config_id = ? AND folder_name = ? AND source = ?',
-          [config.id, sentFolder, 'server']
+          'SELECT MAX(uid) as max_uid FROM email_logs WHERE user_id = ? AND smtp_config_id = ? AND folder_name = ? AND source = ?',
+          [userId, config.id, sentFolder, 'server']
         );
         const lastUid = (existing[0] && existing[0].max_uid) ? existing[0].max_uid : 0;
         newUids = uids.filter(function (u) { return u > lastUid; });
       } else {
         // 全部范围：查询本地已存的所有 UID 集合，按集合去重以补拉旧邮件
         const [existingRows] = await pool.query(
-          'SELECT uid FROM email_logs WHERE smtp_config_id = ? AND folder_name = ? AND source = ? AND uid IS NOT NULL',
-          [config.id, sentFolder, 'server']
+          'SELECT uid FROM email_logs WHERE user_id = ? AND smtp_config_id = ? AND folder_name = ? AND source = ? AND uid IS NOT NULL',
+          [userId, config.id, sentFolder, 'server']
         );
         const existingUidSet = new Set(existingRows.map(function (r) { return r.uid; }));
         newUids = uids.filter(function (u) { return !existingUidSet.has(u); });
@@ -300,6 +303,7 @@ async function syncOneAccountSent(userId, config, rangeDays) {
         return { newCount: 0, folder: sentFolder };
       }
 
+      newUids = await fitSyncBatch(userId, 'sent', newUids);
       let newCount = 0;
       const newSentIds = [];
       const batchSize = 20;
@@ -333,6 +337,7 @@ async function syncOneAccountSent(userId, config, rangeDays) {
                 if (stored.id && !stored.updated) newSentIds.push(stored.id);
               }
             } catch (parseErr) {
+              if (parseErr.code === 'QUOTA_FULL') return { newCount, folder: sentFolder, newSentIds };
               console.error('解析已发送邮件失败 (uid=' + msg.uid + '):', parseErr.message);
             }
           }
@@ -359,6 +364,7 @@ async function syncOneAccountSent(userId, config, rangeDays) {
             }
             console.warn('[SENT-SYNC ' + config.username + '] 邮件超过大小限制，仅存元信息 (uid=' + meta.uid + ', size=' + meta.size + ' 字节)');
           } catch (stubErr) {
+            if (stubErr.code === 'QUOTA_FULL') return { newCount, folder: sentFolder, newSentIds };
             console.error('[SENT-SYNC ' + config.username + '] 存储超大邮件元信息失败 (uid=' + meta.uid + '):', stubErr.message);
           }
         }
@@ -403,8 +409,8 @@ async function storeSentEmail(userId, smtpConfigId, msg, parsed, folderName) {
     if (localRows.length > 0) {
       // 本地已有该邮件记录，更新 uid 和 folder_name 建立关联（不插入新记录）
       await pool.query(
-        'UPDATE email_logs SET uid = ?, folder_name = ? WHERE id = ?',
-        [uid, folderName, localRows[0].id]
+        'UPDATE email_logs SET uid = ?, folder_name = ? WHERE id = ? AND user_id = ?',
+        [uid, folderName, localRows[0].id, userId]
       );
       return { id: localRows[0].id, updated: true };
     }
@@ -412,8 +418,8 @@ async function storeSentEmail(userId, smtpConfigId, msg, parsed, folderName) {
 
   // 2. 按 (smtp_config_id, uid, folder_name) 检查是否已有 source='server' 记录
   const [existing] = await pool.query(
-    "SELECT id FROM email_logs WHERE smtp_config_id = ? AND uid = ? AND folder_name = ? AND source = 'server'",
-    [smtpConfigId, uid, folderName]
+    "SELECT id FROM email_logs WHERE user_id = ? AND smtp_config_id = ? AND uid = ? AND folder_name = ? AND source = 'server'",
+    [userId, smtpConfigId, uid, folderName]
   );
   if (existing.length > 0) return false;
 
@@ -440,7 +446,7 @@ async function storeSentEmail(userId, smtpConfigId, msg, parsed, folderName) {
   const sentAt = msg.internalDate || parsed.date || new Date();
 
   // 3. 插入 source='server' 新记录
-  const [result] = await pool.query(
+  const [result] = await insertResource(userId, 'sent',
     "INSERT INTO email_logs (user_id, smtp_config_id, from_email, to_email, cc_email, bcc_email, subject, body_text, body_html, status, sent_at, attachments, trackable, source, uid, message_id, folder_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'success', ?, ?, 0, 'server', ?, ?, ?)",
     [
       userId,

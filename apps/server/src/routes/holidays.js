@@ -1,3 +1,4 @@
+const { isUserAllowed } = require('../services/userAccess');
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
@@ -355,13 +356,13 @@ router.get('/exclusions/:key', async (req, res) => {
     var holidayId = holidayRows[0].id;
 
     var [contactExclusions] = await pool.query(
-      'SELECT he.contact_id, c.name, c.email FROM holiday_exclusions he LEFT JOIN contacts c ON he.contact_id = c.id WHERE he.holiday_id = ? AND he.contact_id IS NOT NULL',
-      [holidayId]
+      'SELECT he.contact_id, c.name, c.email FROM holiday_exclusions he JOIN contacts c ON he.contact_id = c.id AND he.user_id = c.user_id WHERE he.holiday_id = ? AND he.user_id = ? AND he.contact_id IS NOT NULL',
+      [holidayId, userId]
     );
 
     var [groupExclusions] = await pool.query(
-      'SELECT he.group_id, g.name FROM holiday_exclusions he LEFT JOIN contact_groups g ON he.group_id = g.id WHERE he.holiday_id = ? AND he.group_id IS NOT NULL',
-      [holidayId]
+      'SELECT he.group_id, g.name FROM holiday_exclusions he JOIN contact_groups g ON he.group_id = g.id AND he.user_id = g.user_id WHERE he.holiday_id = ? AND he.user_id = ? AND he.group_id IS NOT NULL',
+      [holidayId, userId]
     );
 
     res.json({ contacts: contactExclusions, groups: groupExclusions });
@@ -384,6 +385,16 @@ router.put('/exclusions/:key', async (req, res) => {
       return res.status(404).json({ error: '节日不存在' });
     }
 
+    for (const [table, ids] of [['contacts', contactIds], ['contact_groups', groupIds]]) {
+      if (ids == null) continue;
+      if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id < 1)) {
+        return res.status(400).json({ error: '联系人或分组编号无效' });
+      }
+      if (!ids.length) continue;
+      const [[row]] = await pool.query('SELECT COUNT(*) AS total FROM ' + table + ' WHERE user_id = ? AND id IN (?)', [userId, ids]);
+      if (Number(row.total) !== ids.length) return res.status(400).json({ error: '联系人或分组不可用' });
+    }
+
     // 先创建或获取节日记录
     await pool.query(
       `INSERT INTO holiday_greetings (user_id, holiday_key, holiday_name, holiday_type, solar_month, solar_day, lunar_month, lunar_day, solar_term_index, enabled, template_file)
@@ -399,7 +410,7 @@ router.put('/exclusions/:key', async (req, res) => {
     var holidayId = holidayRows[0].id;
 
     // 删除旧的排除记录
-    await pool.query('DELETE FROM holiday_exclusions WHERE holiday_id = ?', [holidayId]);
+    await pool.query('DELETE FROM holiday_exclusions WHERE holiday_id = ? AND user_id = ?', [holidayId, userId]);
 
     // 插入新的联系人排除
     if (contactIds && contactIds.length > 0) {
@@ -538,6 +549,7 @@ router.get('/logs', async (req, res) => {
 // ====== 核心发送逻辑 ======
 
 async function sendHolidayGreeting(userId, holidayKey, def) {
+  if (!await isUserAllowed(userId)) return { sent: false, message: '账号未获准访问' };
   // 获取节日配置
   var [configRows] = await pool.query(
     'SELECT * FROM holiday_greetings WHERE user_id = ? AND holiday_key = ?',
@@ -587,14 +599,14 @@ async function sendHolidayGreeting(userId, holidayKey, def) {
   var excludedGroupIds = [];
   if (config) {
     var [exContactRows] = await pool.query(
-      'SELECT contact_id FROM holiday_exclusions WHERE holiday_id = ? AND contact_id IS NOT NULL',
-      [config.id]
+      'SELECT contact_id FROM holiday_exclusions WHERE holiday_id = ? AND user_id = ? AND contact_id IS NOT NULL',
+      [config.id, userId]
     );
     excludedContactIds = exContactRows.map(function (r) { return r.contact_id; });
 
     var [exGroupRows] = await pool.query(
-      'SELECT group_id FROM holiday_exclusions WHERE holiday_id = ? AND group_id IS NOT NULL',
-      [config.id]
+      'SELECT group_id FROM holiday_exclusions WHERE holiday_id = ? AND user_id = ? AND group_id IS NOT NULL',
+      [config.id, userId]
     );
     excludedGroupIds = exGroupRows.map(function (r) { return r.group_id; });
   }

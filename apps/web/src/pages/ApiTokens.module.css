@@ -14,21 +14,11 @@
 
 /* ---------- 头部操作区 ---------- */
 .headerActions {
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-}
-
-.count {
-  font-size: var(--fs-xs);
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.countWarn {
-  color: var(--warning);
-  font-weight: 600;
+  gap: var(--space-2);
 }
 
 /* ---------- 卡片网格 ---------- */

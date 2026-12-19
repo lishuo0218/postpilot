@@ -1,3 +1,4 @@
+const { insertResource, limitFor } = require('../services/beta');
 const express = require('express');
 const { pool } = require('../config/database');
 const { authMiddleware } = require('../middleware/auth');
@@ -14,7 +15,7 @@ router.get('/', async (req, res) => {
       'SELECT id, name, app_id, is_active, expires_at, last_used_at, created_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC',
       [req.user.id]
     );
-    res.json({ tokens });
+    res.json({ tokens, limit: limitFor(req.user.id, 'tokens') });
   } catch (err) {
     console.error('获取API Token列表失败:', err);
     res.status(500).json({ error: '获取API Token列表失败' });
@@ -53,19 +54,10 @@ router.post('/', async (req, res) => {
       expiresAtValue = new Date(Date.now() + DEFAULT_TTL_DAYS * 24 * 60 * 60 * 1000);
     }
 
-    // 限制每个用户最多创建 10 个 Token
-    const [countResult] = await pool.query(
-      'SELECT COUNT(*) as count FROM api_tokens WHERE user_id = ?',
-      [req.user.id]
-    );
-    if (countResult[0].count >= 10) {
-      return res.status(400).json({ error: '每个用户最多创建10个API Token' });
-    }
-
     const token = generateToken();
     const tokenHash = hashToken(token);
 
-    const [result] = await pool.query(
+    const [result] = await insertResource(req.user.id, 'tokens',
       'INSERT INTO api_tokens (user_id, name, app_id, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)',
       [req.user.id, name, appId || null, tokenHash, expiresAtValue]
     );
@@ -80,6 +72,7 @@ router.post('/', async (req, res) => {
       expiresAt: expiresAtValue
     });
   } catch (err) {
+    if (err.code === 'QUOTA_FULL') return res.status(409).json({ error: err.message, code: err.code });
     console.error('创建API Token失败:', err);
     res.status(500).json({ error: '创建API Token失败' });
   }

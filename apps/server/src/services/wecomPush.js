@@ -1,3 +1,4 @@
+const { isUserAllowed } = require('./userAccess');
 const https = require('https');
 const crypto = require('crypto');
 const { pool } = require('../config/database');
@@ -277,6 +278,7 @@ function generateInboxEmailUrl(emailId) {
  * @returns {Promise<{success: boolean, error?: string}>}
  */
 async function pushInboxEmail(userId, inboxEmailId) {
+  if (!await isUserAllowed(userId)) throw new Error('账号未获准访问');
   // 获取邮件详情
   const [emails] = await pool.query(
     'SELECT id, subject, from_email, from_name, received_at, wecom_push_status FROM inbox_emails WHERE id = ? AND user_id = ?',

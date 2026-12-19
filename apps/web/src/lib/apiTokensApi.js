@@ -12,11 +12,11 @@ import { api } from './api';
 
 /**
  * 获取 API 令牌列表
- * @returns {Promise<Array>} 令牌数组（不含明文 token）
+ * @returns {Promise<{tokens: Array, limit: number}>} 令牌列表及配额
  */
 export async function fetchApiTokens() {
   const data = await api('/api/api-tokens');
-  return data.tokens || [];
+  return { tokens: data.tokens || [], limit: data.limit ?? 10 };
 }
 
 /**

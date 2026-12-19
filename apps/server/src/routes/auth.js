@@ -1,3 +1,4 @@
+const { createInvite, redeemInvite } = require('../services/beta');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
@@ -154,64 +155,148 @@ function sendOidcError(res, status, title, message) {
   `);
 }
 
-// 等待审批页：自动轮询（meta refresh 重新走 OIDC 静默登录 → 回调复查白名单状态），
-// 管理员批准后下一轮轮询即自动进入系统；不使用内联脚本，规避 CSP nonce 要求
-function sendPendingPage(res, displayName, redirectPath) {
-  const safeName = escapeHtml(displayName); // IdP 返回的显示名不可信
-  const safeRedirect = sanitizeRedirectPath(redirectPath);
-  const retryUrl = safeRedirect !== '/'
-    ? '/api/auth/oidc/login?redirect=' + encodeURIComponent(safeRedirect)
-    : '/api/auth/oidc/login';
-  res.status(403).send(`
-    <!DOCTYPE html>
-    <html lang="zh-CN"><head><meta charset="utf-8">
-    <meta http-equiv="refresh" content="20;url=${escapeHtml(retryUrl)}">
-    <title>等待管理员审批 · PostPilot</title>${authPageStyle}</head>
-    <body><div class="card"><h2>等待管理员审批</h2>
-    <p>账号 <b>${safeName}</b> 已提交访问申请，</p>
-    <p>请通知管理员在「用户管理」中批准后即可进入系统。</p>
-    <p class="meta">每 20 秒自动重试，批准后将自动进入</p></div></body></html>
-  `);
+function sendPendingPage(res, displayName, redirectPath, id, sid) {
+  const retry = '/api/auth/oidc/login?redirect=' + encodeURIComponent(sanitizeRedirectPath(redirectPath));
+  const ticket = jwt.sign({ sub: String(id), sid }, process.env.JWT_SECRET,
+    { audience: 'postpilot-invite', expiresIn: '10m', issuer: getAppConfig().jwtIssuer });
+  res.set('Cache-Control', 'no-store').status(403).send(`<!doctype html>
+    <html lang="zh-CN"><head><meta charset="utf-8"><title>加入内测 · PostPilot</title>${authPageStyle}
+    <style>
+      .card{padding:32px;text-align:left;border:1px solid light-dark(#e3e7ee,#30333c)}
+      .card:before{text-align:center;font-size:18px;padding-top:48px;background-size:44px}
+      h2{text-align:center;font-size:22px;margin:18px 0 4px;letter-spacing:-.03em}
+      .identity{text-align:center;font-size:13px;margin:0 0 24px}
+      .identity b{color:light-dark(#108055,#55ce99);font-weight:600}
+      label{font-size:13px;font-weight:600}
+      input,button{display:block;width:100%;box-sizing:border-box;border-radius:10px;font:inherit;line-height:1.5;padding:11px 12px}
+      input{border:1px solid light-dark(#d6dce5,#424652);background:transparent;color:inherit;margin:6px 0 16px;font-family:ui-monospace,monospace;font-size:16px}
+      input::placeholder{font:14px system-ui,sans-serif}
+      input:focus{outline:0;border-color:#0878ed;box-shadow:0 0 0 3px #288bff28}
+      button{background:#0878ed;color:white;border:0;cursor:pointer;font-weight:600}
+      button:hover{background:#0068d9}button:disabled{opacity:.65;cursor:wait}
+      [role=status]{font-size:13px;color:light-dark(#bd2436,#ff8590);margin:8px 0 0}
+      [role=status]:empty{display:none}
+      footer{text-align:center;margin-top:22px;padding-top:16px;border-top:1px solid light-dark(#e3e7ee,#30333c);font-size:13px}
+      footer p{margin:0 0 6px}a{text-decoration:none}a:hover{text-decoration:underline}
+      @media(max-width:480px){.card{padding:24px 20px}h2{font-size:20px}}
+    </style></head>
+    <body><main class="card"><h2>加入 PostPilot 内测</h2>
+    <p class="identity"><b>已通过统一登录</b> · ${escapeHtml(displayName)}</p>
+    <form id="join" method="post"><label for="code">邀请码</label>
+    <input id="code" aria-label="邀请码" placeholder="粘贴一次性邀请码" maxlength="40" required autocomplete="off" spellcheck="false">
+    <button disabled>开通并进入</button></form><p role="status"></p>
+    <footer><p>没有邀请码？申请已提交，管理员批准后即可进入。</p>
+    <a href="${escapeHtml(retry)}">重新登录并检查审批结果</a></footer></main>
+    <script nonce="${res.locals.cspNonce}">
+    const form = document.querySelector('#join'), button = form.querySelector('button');
+    button.disabled = false;
+    form.onsubmit = async event => {
+      event.preventDefault();
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/auth/invites/redeem', {
+          method:'POST', headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'},
+          body:JSON.stringify({ticket:'${ticket}', code:document.querySelector('#code').value})
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || '开通失败');
+        location.replace(document.querySelector('a').href);
+      } catch (err) {
+        document.querySelector('[role=status]').textContent = err.message;
+        button.disabled = false;
+      }
+    };
+    </script></body></html>`);
 }
+
+router.post('/invites/redeem', localAuthLimiter, async (req, res) => {
+  const config = getAppConfig();
+  if (config.authMode !== 'oidc') return res.sendStatus(404);
+  let claims;
+  try {
+    claims = jwt.verify(req.body?.ticket, process.env.JWT_SECRET, {
+      algorithms: ['HS256'], issuer: config.jwtIssuer, audience: 'postpilot-invite'
+    });
+  } catch {
+    return res.status(403).json({ error: '登录验证已失效，请重新登录' });
+  }
+  try {
+    if (claims.sid && await oidcSidRevoked(claims.sid)) return res.status(403).json({ error: '请重新登录' });
+    if (!await redeemInvite(Number(claims.sub), req.body.code)) {
+      return res.status(409).json({ error: '邀请码无效、已使用或账号状态已变化，请检查后重试' });
+    }
+    require('../services/inboxIdle').startIdleForUser(Number(claims.sub));
+    res.json({ success: true });
+  } catch {
+    res.status(500).json({ error: '开通失败，请稍后重试' });
+  }
+});
+
+router.get('/invites', authMiddleware, requireAdmin, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (getAppConfig().authMode !== 'oidc') return res.json({ enabled: false });
+  try {
+    const [items] = await pool.query(`SELECT id, suffix, expires_at, used_by, used_at, revoked_at,
+      expires_at <= NOW() AS expired FROM beta_invites
+      ORDER BY (used_by IS NULL AND revoked_at IS NULL AND expires_at > NOW()) DESC, id DESC`);
+    res.json({ enabled: true, items });
+  } catch {
+    res.status(500).json({ error: '读取邀请码失败' });
+  }
+});
+
+router.post('/invites', authMiddleware, requireAdmin, async (req, res) => {
+  if (getAppConfig().authMode !== 'oidc') return res.sendStatus(404);
+  try {
+    res.set('Cache-Control', 'no-store').status(201).json({ code: await createInvite(req.user.id) });
+  } catch {
+    res.status(500).json({ error: '生成邀请码失败' });
+  }
+});
+
+router.delete('/invites/:id', authMiddleware, requireAdmin, async (req, res) => {
+  if (!/^[1-9]\d*$/.test(req.params.id)) return res.sendStatus(400);
+  try {
+    const [result] = await pool.execute('UPDATE beta_invites SET revoked_at = NOW() WHERE id = ? AND used_by IS NULL AND revoked_at IS NULL AND expires_at > NOW()', [req.params.id]);
+    if (!result.affectedRows) return res.status(409).json({ error: '邀请码已失效' });
+    res.json({ success: true });
+  } catch {
+    res.status(500).json({ error: '撤销邀请码失败' });
+  }
+});
 
 // 将 OIDC sub 解析为本地整型 user_id：
 // - 纯正整数 sub 直接沿用原值（兼容内建认证中心数值 ID）
 // - UUID/字符串 sub 自动映射并持久化到 oidc_subject_map（兼容 Keycloak/Authentik 等）
 async function resolveOidcUserId(rawSub) {
-  const subStr = String(rawSub == null ? '' : rawSub).trim();
+  const subStr = String(rawSub == null ? '' : rawSub);
+  if (subStr.length > 191 || subStr !== subStr.trim()) return null;
   if (!subStr) return null;
   if (/^[1-9]\d*$/.test(subStr)) {
     const parsed = parseInt(subStr, 10);
-    if (Number.isSafeInteger(parsed)) return parsed;
+    if (parsed > 2147483647) return null;
+    // Reserve numeric subjects too, so removal from allowed_users cannot recycle their IDs.
+    await pool.execute('INSERT IGNORE INTO oidc_subject_map (sub, user_id) VALUES (?, ?)', [subStr, parsed]);
+    const [[mapped]] = await pool.execute('SELECT sub FROM oidc_subject_map WHERE user_id = ?', [parsed]);
+    return mapped?.sub === subStr ? parsed : null;
   }
 
-  const key = subStr.slice(0, 191);
-  const [existing] = await pool.query(
-    'SELECT user_id FROM oidc_subject_map WHERE sub = ? LIMIT 1',
-    [key]
-  );
-  if (existing.length > 0) return existing[0].user_id;
-
-  const [maxRows] = await pool.query(
-    'SELECT GREATEST(COALESCE((SELECT MAX(user_id) FROM allowed_users), 0), COALESCE((SELECT MAX(user_id) FROM oidc_subject_map), 0)) AS max_id'
-  );
-  const [namedAdmin] = await pool.query(
-    'SELECT 1 FROM allowed_users WHERE user_id = 1 AND username IS NOT NULL LIMIT 1'
-  );
-  const [mapCount] = await pool.query('SELECT COUNT(*) AS cnt FROM oidc_subject_map');
-  const nextId = (namedAdmin.length === 0 && Number(mapCount[0].cnt) === 0)
-    ? 1
-    : Math.max(1, Number(maxRows[0].max_id || 0)) + 1;
-
-  await pool.query(
-    'INSERT IGNORE INTO oidc_subject_map (sub, user_id) VALUES (?, ?)',
-    [key, nextId]
-  );
-  const [resolved] = await pool.query(
-    'SELECT user_id FROM oidc_subject_map WHERE sub = ? LIMIT 1',
-    [key]
-  );
-  return resolved.length > 0 ? resolved[0].user_id : nextId;
+  // Existing deployments may have case-insensitive sub columns. Never alias two identities.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [[existing]] = await pool.execute('SELECT sub, user_id FROM oidc_subject_map WHERE sub = ?', [subStr]);
+    if (existing) return existing.sub === subStr ? existing.user_id : null;
+    // Never assign the pre-approved administrator or reuse a removed user's low ID.
+    const nextId = crypto.randomInt(1500000000, 2147483647);
+    try {
+      const [result] = await pool.execute(
+        'INSERT INTO oidc_subject_map (sub, user_id) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM allowed_users WHERE user_id = ?)',
+        [subStr, nextId, nextId]);
+      if (result.affectedRows) return nextId;
+    } catch (err) {
+      if (err.code !== 'ER_DUP_ENTRY') throw err;
+    }
+  }
+  return null;
 }
 
 // ====== OIDC 登录入口：生成 state/nonce/PKCE 并跳转认证中心授权端点 ======
@@ -328,7 +413,7 @@ router.get('/oidc/callback', async (req, res) => {
         clockTolerance: 5
       });
       res.clearCookie('oidc_nonce', { path: '/' });
-      if (claims.nonce !== req.cookies.oidc_nonce) {
+      if (!req.cookies.oidc_nonce || claims.nonce !== req.cookies.oidc_nonce) {
         console.error('OIDC nonce校验失败');
         return sendOidcError(res, 400, '登录状态校验失败', '登录会话异常，请重新发起登录');
       }
@@ -343,7 +428,7 @@ router.get('/oidc/callback', async (req, res) => {
       return sendOidcError(res, 400, '登录状态校验失败', '登录会话异常，请重新发起登录');
     }
 
-    // 多用户白名单（审批制）三态判定：
+    // 多用户准入状态判定：
     // approved → 正常登录；none/pending → 登记并展示等待审批页；blocked → 拒绝
     const claimsSub = await resolveOidcUserId(claims.sub);
     if (!claimsSub) {
@@ -368,7 +453,7 @@ router.get('/oidc/callback', async (req, res) => {
     if (accessStatus !== 'approved') {
       console.log('OIDC 登录待审批: sub=' + claimsSub + ' username=' + displayUsername);
       SecurityLogger.log({ userId: claimsSub, eventType: SecurityEvents.LOGIN_FAILED, req, details: { method: 'oidc', reason: 'pending_approval', sub: claimsSub }, success: false }).catch(function () {});
-      return sendPendingPage(res, displayUsername || claims.name || ('id=' + claimsSub), savedRedirect);
+      return sendPendingPage(res, displayUsername, savedRedirect === '/' ? '/settings' : savedRedirect, claimsSub, claims.sid);
     }
 
     // 签发本地 JWT
@@ -377,7 +462,7 @@ router.get('/oidc/callback', async (req, res) => {
       username: displayUsername,
       nickname: claims.name || null,
       email: claims.email || null,
-      role: Array.isArray(claims.roles) && claims.roles.length ? claims.roles[0] : (claimsSub === ADMIN_USER_ID ? 'admin' : 'user')
+      role: claimsSub === ADMIN_USER_ID ? 'admin' : 'user'
     };
     const oidcSid = claims.sid || undefined; // OP 会话 id：Back-Channel Logout 按 sid 撤销本地会话
     const ssoRole = ssoUser.role;
@@ -985,6 +1070,7 @@ router.post('/allowed-users/:id/approve', authMiddleware, requireAdmin, async (r
       [id, req.user.id]
     );
     invalidateUserAccess(id);
+    require('../services/inboxIdle').startIdleForUser(id);
     SecurityLogger.log({ userId: id, eventType: 'user_access_changed', req, details: { action: 'approve', by: req.user.id }, success: true }).catch(function () {});
     res.json({ success: true });
   } catch (err) {
@@ -1005,6 +1091,7 @@ router.post('/allowed-users/:id/block', authMiddleware, requireAdmin, async (req
     }
     await pool.query("UPDATE allowed_users SET status = 'blocked', approved_by = ? WHERE user_id = ?", [req.user.id, id]);
     invalidateUserAccess(id);
+    require('../services/inboxIdle').stopIdleForUser(id);
     SecurityLogger.log({ userId: id, eventType: 'user_access_changed', req, details: { action: 'block', by: req.user.id }, success: true }).catch(function () {});
     res.json({ success: true });
   } catch (err) {
@@ -1025,6 +1112,7 @@ router.delete('/allowed-users/:id', authMiddleware, requireAdmin, async (req, re
     }
     await pool.query('DELETE FROM allowed_users WHERE user_id = ?', [id]);
     invalidateUserAccess(id);
+    require('../services/inboxIdle').stopIdleForUser(id);
     SecurityLogger.log({ userId: id, eventType: 'user_access_changed', req, details: { action: 'remove', by: req.user.id }, success: true }).catch(function () {});
     res.json({ success: true });
   } catch (err) {

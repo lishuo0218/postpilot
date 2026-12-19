@@ -1,3 +1,5 @@
+import { api } from '../lib/api';
+import { changeAddress, mailProvider } from '../lib/mailProviders';
 import { Segments } from '../components/Segments'
 /**
  * 系统配置页面
@@ -52,6 +54,7 @@ export default function SettingsPage() {
   const toast = useToast();
 
   /* ---------- SMTP 数据 ---------- */
+  const [quota, setQuota] = useState(null);
   const [configs, setConfigs] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -59,6 +62,8 @@ export default function SettingsPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editingConfig, setEditingConfig] = useState(null);
   const [form, setForm] = useState(emptyForm());
+  const provider = !editingConfig && mailProvider(form.username);
+  const atLimit = quota?.mailboxes.limit != null && configs.length >= quota.mailboxes.limit;
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
@@ -86,6 +91,7 @@ export default function SettingsPage() {
     try {
       const data = await fetchSmtpConfigs();
       setConfigs(data);
+      setQuota(await api('/api/smtp/quota').catch(() => null));
     } catch (err) {
       toast.error(err.message || '加载 SMTP 配置失败');
     } finally {
@@ -183,7 +189,7 @@ export default function SettingsPage() {
         toast.success('配置已更新');
       } else {
         await createSmtpConfig(payload);
-        toast.success('配置已创建');
+        toast.success('邮箱已保存，可在账号卡片测试收发连接');
       }
       setDrawerOpen(false);
       loadConfigs();
@@ -350,7 +356,7 @@ export default function SettingsPage() {
         title="设置"
         description="配置邮箱连接、写作模型和消息通知"
         actions={
-          tab === "mail" && <Button variant="primary" size="sm" icon="plus" onClick={openNew}>
+          tab === "mail" && <Button variant="primary" size="sm" icon="plus" disabled={atLimit} onClick={openNew}>
             添加邮箱
           </Button>
         }
@@ -367,17 +373,56 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        {quota && <div className={styles.usage} role="status" aria-label="资源用量">
+          <div className={styles.usageGrid}>
+            {Object.entries({ mailboxes: '邮箱', inbox: '收件箱邮件', sent: '已发送同步邮件', tokens: 'API 令牌' })
+              .map(([key, label]) => {
+                const { used, limit } = quota[key];
+                const finite = limit != null && limit > 0;
+                const full = limit != null && used >= limit;
+                const ratio = finite ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+                const warn = !full && finite && ratio >= 80;
+                return <div key={key} className={`${styles.metric} ${full ? styles.metricFull : ''}`}>
+                  <div className={styles.metricHead}>
+                    <span className={styles.metricLabel}>{label}</span>
+                    {limit == null
+                      ? <Badge variant="neutral" size="xs">不限</Badge>
+                      : full && <Badge variant="warning" size="xs" dot>已达上限</Badge>}
+                  </div>
+                  <div className={styles.metricValue}>
+                    <strong>{used.toLocaleString()}</strong>
+                    {limit != null && <span>/ {limit.toLocaleString()}</span>}
+                  </div>
+                  {finite && <div className={styles.meter} aria-hidden="true">
+                    <span
+                      className={`${styles.meterFill} ${full || warn ? styles.meterWarn : ''}`}
+                      style={{ width: `${ratio}%` }}
+                    />
+                  </div>}
+                </div>;
+              })}
+          </div>
+          {atLimit && <p className={styles.usageNotice}>
+            <Icon name="alertTriangle" size={14} />
+            <span>邮箱已达上限，如需绑定更多邮箱，请联系管理员。</span>
+          </p>}
+          {['inbox', 'sent'].map(key => quota[key].limit != null && quota[key].used >= quota[key].limit &&
+            <p key={key} className={styles.usageNotice}>
+              <Icon name="alertTriangle" size={14} />
+              <span>{key === 'inbox' ? '收件箱' : '已发送邮件'}已达上限，暂停同步，请联系管理员。</span>
+            </p>)}
+        </div>}
         {loading ? (
           <div className={styles.loadingState}><Spinner /></div>
         ) : configs.length === 0 ? (
           <div className={styles.sectionBody}>
             <EmptyState
-              icon="settings"
-              title="暂无 SMTP 配置"
-              description="点击右上角添加第一个发件账号"
+              icon="mail"
+              title="绑定第一个邮箱"
+              description="输入邮箱地址和授权码。QQ、网易和 Gmail 等常用邮箱可自动填写服务器设置。"
               action={
-                <Button variant="primary" size="sm" icon="plus" onClick={openNew}>
-                  添加配置
+                <Button variant="primary" size="sm" icon="plus" disabled={atLimit} onClick={openNew}>
+                  添加邮箱
                 </Button>
               }
             />
@@ -627,7 +672,7 @@ export default function SettingsPage() {
       <Drawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title={editingConfig ? '编辑 SMTP 配置' : '新建 SMTP 配置'}
+        title={editingConfig ? '编辑邮箱' : '绑定邮箱'}
         size="lg"
         footer={
           <>
@@ -643,7 +688,18 @@ export default function SettingsPage() {
           </>
         }
       >
-        <div className={styles.formBody}>
+        <div className={`${styles.formBody} ${styles.mailForm}`}>
+          <FormField label="邮箱地址或登录名" required hint={provider ? <span className={styles.detected}><Icon name="check" size={14} />{provider.label} · 已自动填写收发服务器</span> : '自建邮箱可在下方填写服务器信息。'}>
+            <Input autoFocus autoComplete="username" value={form.username} placeholder="name@qq.com"
+              onChange={e => setForm(editingConfig ? { ...form, username: e.target.value } : changeAddress(form, e.target.value))} />
+          </FormField>
+          <FormField label="授权码或应用专用密码" required={!editingConfig}
+            hint={editingConfig ? '留空表示不修改' : provider?.hint || '请使用邮箱服务商提供的客户端凭据。'}>
+            <Input type="password" autoComplete="new-password" value={form.password} placeholder="输入授权码"
+              onChange={e => setForm({ ...form, password: e.target.value })} />
+          </FormField>
+          <details className={styles.advanced} key={provider?.host || 'custom'} open={!provider}>
+            <summary><Icon name="settings" size={16} />高级设置<span>账号名称与收发服务器</span><Icon name="chevronDown" size={16} /></summary>
           <div className={styles.formSection}>
             <h4 className={styles.formSectionTitle}>
               <Icon name="send" size={15} /> SMTP 发信设置
@@ -654,7 +710,6 @@ export default function SettingsPage() {
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 placeholder="如：工作邮箱"
                 maxLength={100}
-                autoFocus
               />
             </FormField>
             <div className={styles.formRow}>
@@ -674,25 +729,6 @@ export default function SettingsPage() {
                 />
               </FormField>
             </div>
-            <FormField label="用户名" required>
-              <Input
-                value={form.username}
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-                placeholder="user@example.com"
-              />
-            </FormField>
-            <FormField
-              label="密码"
-              required={!editingConfig}
-              hint={editingConfig ? '留空表示不修改' : undefined}
-            >
-              <Input
-                type="password"
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder="输入密码..."
-              />
-            </FormField>
             <div className={styles.formRow}>
               <FormField label="发件人显示名">
                 <Input
@@ -749,6 +785,7 @@ export default function SettingsPage() {
               </label>
             </FormField>
           </div>
+          </details>
         </div>
       </Drawer>
 

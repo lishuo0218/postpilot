@@ -13,7 +13,7 @@ router.use(authMiddleware);
 router.get('/groups', async (req, res) => {
   try {
     const [groups] = await pool.query(
-      'SELECT g.id, g.name, g.created_at, (SELECT COUNT(*) FROM contacts WHERE group_id = g.id) AS contact_count FROM contact_groups g WHERE g.user_id = ? ORDER BY g.created_at ASC',
+      'SELECT g.id, g.name, g.created_at, (SELECT COUNT(*) FROM contacts WHERE group_id = g.id AND user_id = g.user_id) AS contact_count FROM contact_groups g WHERE g.user_id = ? ORDER BY g.created_at ASC',
       [req.user.id]
     );
     res.json({ groups });
@@ -89,7 +89,7 @@ router.delete('/groups/:id', async (req, res) => {
 router.get('/', async (req, res) => {
   try {
     const { groupId, search } = req.query;
-    let sql = 'SELECT c.id, c.name, c.email, c.phone, c.company, c.notes, c.group_id, c.created_at, c.updated_at, g.name AS group_name FROM contacts c LEFT JOIN contact_groups g ON c.group_id = g.id WHERE c.user_id = ?';
+    let sql = 'SELECT c.id, c.name, c.email, c.phone, c.company, c.notes, c.group_id, c.created_at, c.updated_at, g.name AS group_name FROM contacts c LEFT JOIN contact_groups g ON c.group_id = g.id AND c.user_id = g.user_id WHERE c.user_id = ?';
     const params = [req.user.id];
 
     if (groupId) {

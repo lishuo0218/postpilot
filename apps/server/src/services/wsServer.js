@@ -81,6 +81,8 @@ function initWebSocket(server) {
     }
 
     ws.userId = userId;
+    ws.sid = decoded.sid;
+    ws.expiresAt = decoded.exp * 1000;
     ws.isAlive = true;
     ws.on('pong', function () {
       ws.isAlive = true;
@@ -118,7 +120,8 @@ function initWebSocket(server) {
   // 避免半开连接长期占据 userSockets、新邮件通知发向失效 socket 被静默丢失
   heartbeatTimer = setInterval(function () {
     if (!wss) return;
-    wss.clients.forEach(function (ws) {
+    wss.clients.forEach(async function (ws) {
+      if (ws.userId && !await canNotify(ws)) return;
       if (ws.isAlive === false) {
         ws.terminate();
         return;
@@ -145,6 +148,16 @@ function closeWebSocket() {
   }
 }
 
+async function canNotify(ws) {
+  if (ws.readyState !== ws.OPEN) return false;
+  if (Date.now() >= ws.expiresAt || !await isUserAllowed(ws.userId) ||
+      (ws.sid && await oidcSidRevoked(ws.sid))) {
+    ws.close(4003, '会话已失效');
+    return false;
+  }
+  return ws.readyState === ws.OPEN;
+}
+
 /**
  * 向指定用户的所有在线连接推送消息
  * @param {number} userId - 用户ID
@@ -155,8 +168,8 @@ function sendToUser(userId, message) {
   if (!sockets || sockets.size === 0) return;
 
   var data = JSON.stringify(message);
-  sockets.forEach(function (ws) {
-    if (ws.readyState === ws.OPEN) {
+  sockets.forEach(async function (ws) {
+    if (await canNotify(ws)) {
       ws.send(data);
     }
   });
