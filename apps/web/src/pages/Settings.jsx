@@ -84,11 +84,12 @@ export default function SettingsPage() {
   const [wecomTesting, setWecomTesting] = useState(false);
 
   const [feishuSettings, setFeishuSettings] = useState(null);
-  const [feishuForm, setFeishuForm] = useState({ enabled: false, app_id: '', receive_id: '', app_secret: '' });
+  const [feishuForm, setFeishuForm] = useState({ enabled: false, summary_enabled: false, app_id: '', receive_id: '', app_secret: '' });
   const [feishuLoading, setFeishuLoading] = useState(true);
   const [feishuSaving, setFeishuSaving] = useState(false);
   const [feishuTesting, setFeishuTesting] = useState(false);
   const canTestFeishu = !!feishuSettings?.has_secret && !!feishuSettings.app_id && !!feishuSettings.receive_id &&
+    !!feishuForm.summary_enabled === !!feishuSettings.summary_enabled &&
     feishuForm.app_id.trim() === feishuSettings.app_id &&
     feishuForm.receive_id.trim() === feishuSettings.receive_id && !feishuForm.app_secret.trim();
 
@@ -325,8 +326,8 @@ export default function SettingsPage() {
   const handleSaveFeishu = async () => {
     setFeishuSaving(true);
     try {
-      const { enabled, app_id, app_secret, receive_id } = feishuForm;
-      const settings = await saveFeishuPushSettings({ enabled, app_id, app_secret, receive_id });
+      const { enabled, summary_enabled, app_id, app_secret, receive_id } = feishuForm;
+      const settings = await saveFeishuPushSettings({ enabled, summary_enabled, app_id, app_secret, receive_id });
       setFeishuSettings(settings);
       setFeishuForm({ ...settings, app_secret: '' });
       toast.success('飞书推送配置已保存');
@@ -695,6 +696,21 @@ export default function SettingsPage() {
                 <span className={styles.slider} />
               </label>
             </FormField>
+            <FormField
+              label="AI 邮件摘要"
+              hint="开启后，邮件主题和正文会交给你配置的 AI 模型生成一句话摘要。最多等待 20 秒，摘要不可用时发送普通卡片。"
+            >
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  aria-label="在飞书推送中附带 AI 邮件摘要"
+                  checked={!!feishuForm.summary_enabled}
+                  disabled={feishuSaving || feishuTesting}
+                  onChange={(e) => setFeishuForm({ ...feishuForm, summary_enabled: e.target.checked })}
+                />
+                <span className={styles.slider} />
+              </label>
+            </FormField>
             <div className={styles.wecomGrid}>
               <FormField label="App ID" hint="在飞书开放平台的「凭证与基础信息」中查看。">
                 <Input
@@ -738,7 +754,7 @@ export default function SettingsPage() {
                 onClick={handleTestFeishu}
                 loading={feishuTesting}
                 disabled={!canTestFeishu || feishuSaving}
-                data-disabled-reason={feishuTesting ? '正在发送测试消息' : '请先保存飞书应用和接收目标'}
+                data-disabled-reason={feishuTesting ? '正在发送测试消息' : '请先保存飞书推送配置'}
               >
                 发送测试
               </Button>

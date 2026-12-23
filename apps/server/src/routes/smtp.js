@@ -572,6 +572,7 @@ function feishuSettingsResponse(config) {
   const hasSecret = Boolean(config?.feishu_app_secret_encrypted);
   return {
     enabled: Boolean(config?.feishu_push_enabled && appId && receiveId && hasSecret),
+    summary_enabled: Boolean(config?.feishu_summary_enabled),
     app_id: appId,
     receive_id: receiveId,
     has_secret: hasSecret
@@ -588,8 +589,9 @@ router.get('/feishu-push/settings', async (req, res) => {
 });
 
 router.post('/feishu-push/settings', async (req, res) => {
-  const { enabled, app_id, app_secret = '', receive_id } = req.body || {};
-  if (typeof enabled !== 'boolean' || [app_id, app_secret, receive_id].some(value => typeof value !== 'string')) {
+  const { enabled, summary_enabled, app_id, app_secret = '', receive_id } = req.body || {};
+  if (typeof enabled !== 'boolean' || (summary_enabled !== undefined && typeof summary_enabled !== 'boolean') ||
+      [app_id, app_secret, receive_id].some(value => typeof value !== 'string')) {
     return res.status(400).json({ error: '无效的飞书推送配置' });
   }
   const appId = app_id.trim();
@@ -617,16 +619,19 @@ router.post('/feishu-push/settings', async (req, res) => {
     }
 
     const encrypted = appSecret ? encrypt(appSecret).encrypted : null;
+    const summaryEnabled = summary_enabled === undefined ? null : Number(summary_enabled);
     await pool.query(
-      `INSERT INTO inbox_settings (user_id, feishu_push_enabled, feishu_app_id, feishu_app_secret_encrypted, feishu_receive_id)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO inbox_settings
+         (user_id, feishu_push_enabled, feishu_app_id, feishu_app_secret_encrypted, feishu_receive_id, feishu_summary_enabled)
+       VALUES (?, ?, ?, ?, ?, COALESCE(?, 0))
        ON DUPLICATE KEY UPDATE
          feishu_app_secret_encrypted = COALESCE(VALUES(feishu_app_secret_encrypted),
            IF(feishu_app_id = VALUES(feishu_app_id), feishu_app_secret_encrypted, NULL)),
          feishu_app_id = VALUES(feishu_app_id),
          feishu_receive_id = VALUES(feishu_receive_id),
+         feishu_summary_enabled = COALESCE(?, feishu_summary_enabled),
          feishu_push_enabled = VALUES(feishu_push_enabled) AND feishu_app_secret_encrypted IS NOT NULL`,
-      [req.user.id, enabled ? 1 : 0, appId || null, encrypted, receiveId || null]
+      [req.user.id, enabled ? 1 : 0, appId || null, encrypted, receiveId || null, summaryEnabled, summaryEnabled]
     );
     res.json(feishuSettingsResponse(await getFeishuPushConfig(req.user.id)));
   } catch (err) {
