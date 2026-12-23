@@ -9,6 +9,7 @@ const TENANT_TOKEN_URL = 'https://accounts.feishu.cn/oauth/v3/token';
 const MESSAGE_URL = 'https://open.feishu.cn/open-apis/im/v1/messages';
 const INVALID_TOKEN = 99991663;
 const MISSING_SCOPE = 99991672;
+const INVALID_CARD = 230099;
 const SEND_INTERVAL_MS = 250;
 const sendQueues = new Map();
 const tokenCache = new Map();
@@ -66,46 +67,57 @@ function buildFeishuCard(email, summary) {
     ? receivedAtFormatter.format(receivedAt)
     : '未知';
 
-  const elements = [
-    { tag: 'div', text: { tag: 'plain_text', content: '发件人：' + sender } },
-    { tag: 'div', text: { tag: 'plain_text', content: '收件时间：' + time, text_color: 'grey' } }
-  ];
+  const elements = [];
   if (summary) {
     elements.push({ tag: 'div', text: { tag: 'plain_text', content: '摘要：' + summary } });
   }
-  elements.push({
-    tag: 'button',
-    type: 'primary_filled',
-    size: 'large',
-    margin: '4px 0 0',
-    text: { tag: 'plain_text', content: isTest ? '打开收件箱' : '查看邮件' },
-    behaviors: [{ type: 'open_url', default_url: url.href }]
-  });
+  elements.push(
+    {
+      tag: 'div',
+      text: { tag: 'plain_text', content: time, text_size: 'notation', text_color: 'grey-600' }
+    },
+    {
+      tag: 'button',
+      type: 'primary_filled',
+      size: 'medium',
+      width: 'default',
+      margin: '4px 0 0 0',
+      text: { tag: 'plain_text', content: '查看邮件' },
+      behaviors: [{
+        type: 'open_url',
+        default_url: url.href,
+        pc_url: '',
+        ios_url: '',
+        android_url: ''
+      }]
+    }
+  );
 
   return {
     schema: '2.0',
-    config: { width_mode: 'compact' },
+    config: { width_mode: 'compact', update_multi: true },
     header: {
       template: 'blue',
-      padding: '12px 16px',
+      padding: '10px 12px 10px 12px',
       title: { tag: 'plain_text', content: subject },
-      subtitle: { tag: 'plain_text', content: isTest ? '邮局测试推送' : '收到新邮件' }
+      subtitle: { tag: 'plain_text', content: sender }
     },
     body: {
-      padding: '12px 16px',
-      vertical_spacing: '8px',
+      direction: 'vertical',
+      padding: '10px 12px 10px 12px',
+      vertical_spacing: '4px',
       elements
     }
   };
 }
 
-async function postFeishu(url, payload, token) {
+async function requestFeishu(url, payload, token, method = 'POST') {
   const headers = { 'Content-Type': 'application/json; charset=utf-8' };
   if (token) headers.Authorization = 'Bearer ' + token;
   let response;
   try {
     response = await fetch(url, {
-      method: 'POST',
+      method,
       headers,
       body: JSON.stringify(payload),
       redirect: 'error',
@@ -126,7 +138,7 @@ async function getTenantToken(userId, config) {
     return cached.token;
   }
 
-  const result = await postFeishu(TENANT_TOKEN_URL, {
+  const result = await requestFeishu(TENANT_TOKEN_URL, {
     grant_type: 'client_credentials',
     client_id: appId,
     client_secret: getAppSecret(encrypted)
@@ -139,20 +151,14 @@ async function getTenantToken(userId, config) {
   return result.access_token;
 }
 
-async function postCard(userId, config, card, receiveIdType) {
-  const url = MESSAGE_URL + '?receive_id_type=' + receiveIdType;
-  const payload = {
-    receive_id: config.feishu_receive_id,
-    msg_type: 'interactive',
-    content: JSON.stringify(card)
-  };
+async function requestFeishuAsApp(userId, config, url, payload, method) {
   const cached = tokenCache.get(userId);
   const token = await getTenantToken(userId, config);
-  let result = await postFeishu(url, payload, token);
+  let result = await requestFeishu(url, payload, token, method);
   // 已缓存的凭证可能早于应用权限的发布。
   if (result.code === INVALID_TOKEN || (result.code === MISSING_SCOPE && cached?.token === token)) {
     if (tokenCache.get(userId)?.token === token) tokenCache.delete(userId);
-    result = await postFeishu(url, payload, await getTenantToken(userId, config));
+    result = await requestFeishu(url, payload, await getTenantToken(userId, config), method);
   }
   if (result.code === MISSING_SCOPE) {
     const violations = result.error?.permission_violations;
@@ -168,9 +174,24 @@ async function postCard(userId, config, card, receiveIdType) {
   if (result.code === 230006) {
     throw new Error('飞书应用的机器人能力未启用（错误码 230006）。请在飞书开发者后台添加机器人能力，发布新版本后再测试。');
   }
+  if (result.code === INVALID_CARD) {
+    // 飞书的错误详情可能回显卡片内容，只记录数字子错误码。
+    const subcode = typeof result.msg === 'string' && result.msg.match(/\bErrCode:\s*(\d{1,9})\b/i)?.[1];
+    throw new Error(`飞书创建推送卡片失败（错误码 ${INVALID_CARD}${subcode ? '，子错误码 ' + subcode : ''}）`);
+  }
   if (result.code !== 0) {
     throw new Error(`飞书推送失败（错误码 ${result.code}），请检查应用发消息权限和接收目标`);
   }
+  return result;
+}
+
+async function postCard(userId, config, card, receiveIdType) {
+  const result = await requestFeishuAsApp(userId, config, MESSAGE_URL + '?receive_id_type=' + receiveIdType, {
+    receive_id: config.feishu_receive_id,
+    msg_type: 'interactive',
+    content: JSON.stringify(card)
+  }, 'POST');
+  return result.data?.message_id;
 }
 
 function sendCard(userId, config, card) {
@@ -190,6 +211,30 @@ function sendCard(userId, config, card) {
   return sending;
 }
 
+async function addCardSummary(userId, config, email, messageId) {
+  // 正文只在卡片发送成功且当前配置仍允许摘要时读取。
+  const [[body]] = await pool.query(
+    `SELECT e.body_text, e.body_html
+     FROM inbox_emails e JOIN inbox_settings s ON s.user_id = e.user_id
+     WHERE e.user_id = ? AND e.id = ? AND s.feishu_push_enabled = 1 AND s.feishu_summary_enabled = 1
+       AND s.feishu_app_id = ? AND s.feishu_app_secret_encrypted = ? AND s.feishu_receive_id = ?`,
+    [userId, email.id, config.feishu_app_id, config.feishu_app_secret_encrypted, config.feishu_receive_id]
+  );
+  if (!body || !await isUserAllowed(userId)) return;
+  const summary = await getFeishuEmailSummary(userId, { subject: email.subject, ...body });
+  if (!summary) return;
+
+  const current = await getFeishuPushConfig(userId);
+  if (!current?.feishu_push_enabled || !current.feishu_summary_enabled ||
+      current.feishu_app_id !== config.feishu_app_id ||
+      current.feishu_app_secret_encrypted !== config.feishu_app_secret_encrypted ||
+      current.feishu_receive_id !== config.feishu_receive_id || !await isUserAllowed(userId)) return;
+
+  await requestFeishuAsApp(userId, config, MESSAGE_URL + '/' + encodeURIComponent(messageId), {
+    content: JSON.stringify(buildFeishuCard(email, summary))
+  }, 'PATCH');
+}
+
 async function handleNewEmailsFeishuPush(userId, emailIds) {
   const config = await getFeishuPushConfig(userId);
   if (!config?.feishu_push_enabled || !config.feishu_app_secret_encrypted ||
@@ -199,9 +244,7 @@ async function handleNewEmailsFeishuPush(userId, emailIds) {
   for (const emailId of emailIds) {
     // 批量推送期间允许停用或更换配置。
     const [rows] = await pool.query(
-      `SELECT e.id, e.subject, e.from_email, e.from_name, e.received_at, s.feishu_summary_enabled,
-              CASE WHEN s.feishu_summary_enabled = 1 THEN e.body_text END AS body_text,
-              CASE WHEN s.feishu_summary_enabled = 1 THEN e.body_html END AS body_html
+      `SELECT e.id, e.subject, e.from_email, e.from_name, e.received_at, s.feishu_summary_enabled
        FROM inbox_emails e JOIN inbox_settings s ON s.user_id = e.user_id
        WHERE e.user_id = ? AND e.id = ? AND s.feishu_push_enabled = 1
          AND s.feishu_app_id = ? AND s.feishu_app_secret_encrypted = ? AND s.feishu_receive_id = ?`,
@@ -210,17 +253,12 @@ async function handleNewEmailsFeishuPush(userId, emailIds) {
     const email = rows[0];
     if (!email) continue;
     try {
-      let summary = null;
-      if (email.feishu_summary_enabled) {
-        summary = await getFeishuEmailSummary(userId, email);
-        // 等待模型期间可能关闭推送、更换接收目标或关闭摘要。
-        const current = await getFeishuPushConfig(userId);
-        if (!current?.feishu_push_enabled || current.feishu_app_id !== config.feishu_app_id ||
-            current.feishu_app_secret_encrypted !== config.feishu_app_secret_encrypted ||
-            current.feishu_receive_id !== config.feishu_receive_id || !await isUserAllowed(userId)) continue;
-        if (!current.feishu_summary_enabled) summary = null;
+      const messageId = await sendCard(userId, config, buildFeishuCard(email));
+      if (email.feishu_summary_enabled && typeof messageId === 'string' && messageId) {
+        addCardSummary(userId, config, email, messageId).catch(err => {
+          console.error('飞书邮件摘要更新失败 (emailId=' + emailId + '):', err.message);
+        });
       }
-      await sendCard(userId, config, buildFeishuCard(email, summary));
     } catch (err) {
       console.error('飞书新邮件推送失败 (emailId=' + emailId + '):', err.message);
     }
@@ -230,12 +268,14 @@ async function handleNewEmailsFeishuPush(userId, emailIds) {
 async function sendFeishuTestPush(userId, config) {
   try {
     const email = {
-      subject: '这是一封模拟的新邮件',
-      from_name: '个人邮局',
-      received_at: new Date(),
-      body_text: '项目例会改为线上进行，时间为周二上午十点。'
+      subject: '【测试】项目例会调整为线上会议',
+      from_name: '项目组',
+      from_email: 'project@example.com',
+      received_at: new Date()
     };
-    const summary = config?.feishu_summary_enabled ? await getFeishuEmailSummary(userId, email) : null;
+    const summary = config?.feishu_summary_enabled
+      ? '项目例会改为线上进行，时间为周二上午十点。'
+      : null;
     await sendCard(userId, config, buildFeishuCard(email, summary));
     return { success: true };
   } catch (err) {

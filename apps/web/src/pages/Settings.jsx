@@ -698,7 +698,7 @@ export default function SettingsPage() {
             </FormField>
             <FormField
               label="AI 邮件摘要"
-              hint="开启后，邮件主题和正文会交给你配置的 AI 模型生成一句话摘要。最多等待 20 秒，摘要不可用时发送普通卡片。"
+              hint="邮件通知会先发送。你配置的 AI 模型会在后台根据主题和正文生成摘要，完成后更新同一张卡片。"
             >
               <label className={styles.switch}>
                 <input
