@@ -152,6 +152,9 @@ async function postCard(userId, config, card, receiveIdType) {
     const required = scopes.join('、') || 'im:message:send_as_bot';
     throw new Error(`飞书应用缺少接口权限（错误码 ${MISSING_SCOPE}）。请在飞书开放平台的「权限管理」检查 ${required}，发布新版本后再测试。`);
   }
+  if (result.code === 230006) {
+    throw new Error('飞书应用的机器人能力未启用（错误码 230006）。请在飞书开发者后台添加机器人能力，发布新版本后再测试。');
+  }
   if (result.code !== 0) {
     throw new Error(`飞书推送失败（错误码 ${result.code}），请检查应用发消息权限和接收目标`);
   }

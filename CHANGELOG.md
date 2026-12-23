@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - 更新 `.env.example`、`docker-compose.yml` 与 `README.md`，补充 OIDC 邀请内测与配额环境变量文档。
 
 ### Fixed
+- 飞书返回 `230006` 时明确提示机器人能力未启用，并引导添加机器人能力、发布新版本后重试。
 - 飞书推送遇到权限错误时显示所需权限和发布新版本的提示。使用缓存凭证遇到该错误时，重新获取应用凭证并重试一次。
 - 处理 SSE 中文分片、连接中断与停止后残留片段；容器镜像包含前后端共用的流解析模块。
 
