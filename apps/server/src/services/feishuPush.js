@@ -56,6 +56,7 @@ function buildFeishuCard(email) {
   url.hash = '';
   if (!isTest) url.searchParams.set('id', email.id);
 
+  const subject = (email.subject || '').replace(/\s+/g, ' ').trim() || '（无主题）';
   const sender = email.from_name && email.from_email
     ? `${email.from_name} <${email.from_email}>`
     : email.from_name || email.from_email || '未知';
@@ -64,25 +65,37 @@ function buildFeishuCard(email) {
     ? receivedAtFormatter.format(receivedAt)
     : '未知';
 
-  const elements = [
-    '主题：' + (email.subject || '（无主题）'),
-    '发件人：' + sender,
-    '收件时间：' + time
-  ].map(content => ({ tag: 'div', text: { tag: 'plain_text', content } }));
-  elements.push({
-    tag: 'button',
-    type: 'primary',
-    text: { tag: 'plain_text', content: isTest ? '打开收件箱' : '查看邮件' },
-    behaviors: [{ type: 'open_url', default_url: url.href }]
-  });
-
   return {
     schema: '2.0',
+    config: { width_mode: 'compact' },
     header: {
       template: 'blue',
-      title: { tag: 'plain_text', content: isTest ? '邮局测试推送' : '收到新邮件' }
+      padding: '12px 16px',
+      title: { tag: 'plain_text', content: subject },
+      subtitle: { tag: 'plain_text', content: isTest ? '邮局测试推送' : '收到新邮件' }
     },
-    body: { elements }
+    body: {
+      padding: '12px 16px',
+      vertical_spacing: '8px',
+      elements: [
+        {
+          tag: 'div',
+          text: { tag: 'plain_text', content: '发件人：' + sender }
+        },
+        {
+          tag: 'div',
+          text: { tag: 'plain_text', content: '收件时间：' + time, text_color: 'grey' }
+        },
+        {
+          tag: 'button',
+          type: 'primary_filled',
+          size: 'large',
+          margin: '4px 0 0',
+          text: { tag: 'plain_text', content: isTest ? '打开收件箱' : '查看邮件' },
+          behaviors: [{ type: 'open_url', default_url: url.href }]
+        }
+      ]
+    }
   };
 }
 
