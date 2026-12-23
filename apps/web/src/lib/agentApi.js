@@ -7,7 +7,7 @@
  * - delta:       { content }                    正文增量
  * - progress:    { message }                     进度提示
  * - tool_start:  { id, name, label, arguments }  工具开始
- * - tool_result: { id, name, label, success, needsConfirmation, summary, askUser? } 工具结束
+ * - tool_result: { id, name, label, success, needsConfirmation, summary, description?, askUser? } 工具结束
  * - final:       { type, content, askUser? }   最终回复（type 为 'ask_user' 时 askUser 含结构化问题）
  * - done:        {}                              流结束
  * - error:       { error }                       错误
@@ -15,6 +15,17 @@
 
 import { buildSsoLoginUrl } from './api';
 import { readSse } from '../../../shared/sse.mjs';
+
+export function toolResultDescription({ description, summary }) {
+  if (description) return description;
+  try {
+    const result = JSON.parse(summary);
+    const message = result?.message || result?.error;
+    return typeof message === 'string' ? message : '';
+  } catch {
+    return '';
+  }
+}
 
 /**
  * 发起 Agent 对话

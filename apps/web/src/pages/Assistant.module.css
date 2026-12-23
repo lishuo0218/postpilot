@@ -71,133 +71,231 @@
   word-break: break-word;
 }
 
-/* ---------- 工具执行过程 ---------- */
-.steps {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-light);
+/* ---------- 工具调用 ---------- */
+.activity {
+  --activity-state: var(--muted);
+  border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  background: var(--soft);
+  min-width: 0;
 }
 
-.stepsTitle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--text-tertiary);
-  letter-spacing: 0.02em;
-}
+.activity[data-status='running'],
+.timelineStep[data-status='running'] { --activity-state: var(--blue); }
 
-.step {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
+.activity[data-status='confirm'],
+.timelineStep[data-status='confirm'] { --activity-state: var(--warning); }
 
-.stepSummary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 8px 10px;
+.activity[data-status='failed'],
+.timelineStep[data-status='failed'] { --activity-state: var(--danger); }
+
+.timelineStep[data-status='success'] { --activity-state: var(--success); }
+
+.timelineStep[data-status='interrupted'] { --activity-state: var(--muted); }
+
+.activitySummary,
+.toolDetails > summary {
   cursor: pointer;
   list-style: none;
-  font-size: var(--fs-sm);
 }
 
-.stepSummary::-webkit-details-marker {
-  display: none;
-}
+.activitySummary::-webkit-details-marker,
+.toolDetails > summary::-webkit-details-marker { display: none; }
 
-.stepIndex {
+.activitySummary {
+  min-height: 42px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-full);
-  background: var(--bg-sunken);
-  color: var(--text-tertiary);
-  font-size: 11px;
-  font-weight: 700;
-  flex-shrink: 0;
+  gap: 9px;
+  padding: 6px 10px;
+  border-radius: inherit;
+  color: var(--muted);
 }
 
-.stepLabel {
+.activitySummary:hover { background: var(--hover); }
+
+.activitySummary:focus-visible,
+.toolDetails > summary:focus-visible,
+.askOption:focus-visible,
+.askOption:has(input:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.activityIcon,
+.stepMark,
+.requestIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.activityIcon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--activity-state);
+  background: color-mix(in srgb, var(--activity-state) 11%, transparent);
+}
+
+.activityText {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  color: var(--text);
-  font-weight: 500;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.statusRunning,
-.statusDone,
-.statusConfirm,
-.statusFailed {
-  flex-shrink: 0;
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-}
-
-.statusRunning {
-  color: var(--primary);
-  background: var(--primary-light);
-}
-
-.statusDone {
-  color: var(--success);
-  background: var(--success-light);
-}
-
-.statusConfirm {
-  color: var(--warning, #b45309);
-  background: rgba(245, 158, 11, 0.12);
-}
-
-.statusFailed {
-  color: var(--danger);
-  background: var(--danger-light);
-}
-
-.stepBody {
-  border-top: 1px dashed var(--border-light);
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.stepRow {
-  display: flex;
-  gap: var(--space-2);
-  font-size: var(--fs-xs);
-  line-height: 1.6;
-}
-
-.stepRowKey {
-  flex-shrink: 0;
-  width: 32px;
-  color: var(--text-tertiary);
-}
-
-.stepCode {
-  flex: 1;
+.activityTitle {
   min-width: 0;
-  color: var(--text-secondary);
-  font-family: var(--font-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.activityMeta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  color: var(--activity-state);
+}
+
+.activityChevron {
+  flex: none;
+  transition: transform 160ms var(--ease);
+}
+
+.activity[open] .activityChevron,
+.toolDetails[open] > summary > svg { transform: rotate(180deg); }
+
+.activitySpinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: activitySpin 850ms linear infinite;
+}
+
+@keyframes activitySpin { to { transform: rotate(360deg); } }
+
+.timeline {
+  margin: 0;
+  padding: 5px 12px 5px 10px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--paper);
+  list-style: none;
+}
+
+.timelineStep {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 0;
+}
+
+.timelineStep:not(:last-child)::before {
+  position: absolute;
+  top: 33px;
+  left: 12px;
+  bottom: -10px;
+  width: 1px;
+  background: var(--line);
+  content: '';
+}
+
+.stepMark {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  color: var(--activity-state);
+  background: color-mix(in srgb, var(--activity-state) 11%, var(--paper));
+}
+
+.stepHeading {
+  min-height: 25px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 3px;
+}
+
+.stepLabel {
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.stepStatus {
+  flex: none;
+  color: var(--activity-state);
+  font-size: var(--fs-xs);
+  font-weight: 550;
+}
+
+.stepDescription {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.toolDetails {
+  margin-top: 4px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.toolDetails > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 24px;
+}
+
+.toolDetails > summary:hover { color: var(--blue); }
+
+.toolData,
+.confirmBody {
+  background: var(--soft);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  margin: 3px 0 0;
+}
+
+.toolData {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 10px;
+}
+
+.toolData dd,
+.toolData pre { margin: 0; }
+
+.toolData pre,
+.toolData code,
+.confirmBody {
+  font-family: var(--font-mono);
+  font-size: inherit;
   white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 160px;
-  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.toolData pre,
+.confirmBody {
+  max-height: 180px;
+  overflow: auto;
 }
 
 /* ---------- 进度 / 错误 ---------- */
@@ -240,118 +338,158 @@
   margin-top: 2px;
 }
 
-/* ---------- Agent 提问卡片 ---------- */
-.askCard {
-  margin-top: var(--space-3);
-  padding: var(--space-4);
-  background: var(--tint);
-  border: 1px solid var(--primary, #6366f1);
-  border-radius: var(--radius-md, 10px);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+/* ---------- 操作确认与助手提问 ---------- */
+.requestCard {
+  --request-color: var(--blue);
+  --request-tint: var(--tint);
+  min-width: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
 }
 
-.askTitle {
+.requestCard[data-kind='confirmation'] {
+  --request-color: var(--warning);
+  --request-tint: var(--warning-light);
+}
+
+.requestHeader {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--primary, #6366f1);
+  gap: 8px;
+  padding: 9px 12px;
+  color: var(--request-color);
+  background: var(--request-tint);
 }
 
-.askTitle svg {
-  flex-shrink: 0;
+.requestIcon { width: 23px; height: 23px; }
+
+.requestHeader h3 {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+
+.confirmList {
+  margin: 0;
+  padding: 0 12px;
+  list-style: none;
+}
+
+.confirmList li {
+  padding: 11px 0;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+.confirmList li + li { border-top: 1px solid var(--line); }
+
+.confirmList p {
+  margin: 3px 0 0;
+  color: var(--muted);
+}
+
+.confirmActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 12px 12px;
 }
 
 .askQuestion {
+  padding: 11px 12px;
+  margin: 0;
   font-size: var(--fs-base);
-  font-weight: 500;
+  font-weight: 550;
   line-height: 1.6;
-  color: var(--text);
   white-space: pre-wrap;
 }
 
+.askForm {
+  display: grid;
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+
 .askOptions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
+  gap: 5px;
+}
+
+.askHint {
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 
 .askOption {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: var(--paper);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm, 8px);
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 10px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
-  color: var(--text);
+  color: var(--ink);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
   text-align: left;
 }
 
-.askOption:hover:not(:disabled) {
-  border-color: var(--primary, #6366f1);
-  background: var(--primary-light, rgba(99, 102, 241, 0.08));
+.askOption:hover,
+.askOption:has(input:checked) {
+  border-color: var(--request-color);
+  background: var(--request-tint);
 }
 
-.askOptionActive {
-  border-color: var(--primary, #6366f1);
-  background: var(--primary-light, rgba(99, 102, 241, 0.12));
+.askOption > svg {
+  flex: none;
+  color: var(--request-color);
 }
 
-.askOptionActive:hover:not(:disabled) {
-  border-color: var(--primary, #6366f1);
-}
+.askOption:has(input) { justify-content: flex-start; }
 
-.askOptionIndex {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--bg-tertiary, rgba(0, 0, 0, 0.05));
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.askOptionActive .askOptionIndex {
-  background: var(--primary, #6366f1);
-  color: #fff;
+.askOption input {
+  flex: none;
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--request-color);
 }
 
 .askFooter {
   display: flex;
-  gap: var(--space-2);
-  align-items: center;
+  gap: 8px;
+  align-items: stretch;
 }
 
 .askInput {
   flex: 1;
   min-width: 0;
-  padding: var(--space-2) var(--space-3);
+  min-height: 36px;
+  padding: 7px 10px;
   background: var(--paper);
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
-  color: var(--text);
-  outline: none;
-  transition: border-color 0.15s ease;
+  color: var(--ink);
 }
 
 .askInput:focus {
-  border-color: var(--primary, #6366f1);
+  outline: 1px solid var(--blue);
+  border-color: var(--blue);
 }
 
-.askInput::placeholder {
-  color: var(--text-tertiary);
+.askInput::placeholder { color: var(--muted); }
+.askSubmit { flex: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .activitySpinner,
+  .progressDot { animation: none; }
+  .activityChevron { transition: none; }
 }
 
 /* ---------- 输入区 ---------- */
@@ -469,4 +607,4 @@
   font-size: var(--fs-xs);
 }
 
-@container(max-width:440px) { .hint { font-size:11px } .agentAvatar,.avatar { display:none } .agentRow { display:block } .list { padding:14px } .stepRow { flex-wrap:wrap } }
+@container(max-width:440px) { .hint { font-size:11px } .agentAvatar,.avatar { display:none } .agentRow { display:block } .list { padding:14px } }

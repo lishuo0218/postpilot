@@ -1955,6 +1955,7 @@ async function runAgentLoop(userId, userMessage, context) {
               success: !(result && result.success === false),
               needsConfirmation: !!(result && result.needs_confirmation),
               summary: summarizeToolResult(result),
+              description: describeToolResult(toolName, result),
               askUser: toolName === 'ask_user' && result && result.success ? result : null
             });
           } catch (err) {}
@@ -2035,9 +2036,39 @@ async function runFallbackChat(aiConfig, messages, context = {}) {
   }
 }
 
-/**
- * 生成工具结果的简短摘要（用于前端展示，避免推送整封邮件正文）
- */
+function describeToolResult(tool, result) {
+  if (!result) return '';
+  if (typeof result === 'string') return result.slice(0, 240);
+  if (tool === 'smart_reply_email' && result.success) return '已生成回复建议';
+  if (result.needs_confirmation) return result.message || '';
+  if (result.error || result.message) {
+    const message = String(result.error || result.message);
+    return message.length > 240 ? message.slice(0, 240) + '…' : message;
+  }
+  if (result.success === false) return '工具未能完成操作';
+
+  switch (tool) {
+    case 'view_latest_emails': return `已读取 ${result.count} 封最新邮件`;
+    case 'view_email_detail': return '已读取邮件详情';
+    case 'view_email_original': return '已读取邮件原文';
+    case 'search_emails': return `找到 ${result.total} 封匹配邮件`;
+    case 'analyze_email': return '已生成邮件分析';
+    case 'get_email_summary': return `已整理今日 ${result.total} 封邮件`;
+    case 'get_unread_count': return `有 ${result.count} 封未读邮件`;
+    case 'get_system_status': return `共有 ${result.total} 封邮件，其中 ${result.unread} 封未读`;
+    case 'search_contacts': return `找到 ${result.contacts.length} 位联系人`;
+    case 'get_current_datetime': return `${result.date} ${result.time} ${result.weekday}`;
+    case 'calculate': return `计算结果为 ${result.result}`;
+    case 'get_weather': return `${result.city} · ${result.weather} · ${result.temperature}`;
+    case 'web_search': return `找到 ${result.results.length} 条搜索结果`;
+    case 'list_reminders': return `有 ${result.reminders.length} 项待执行的提醒`;
+    case 'search_knowledge': return `找到 ${result.count} 条知识库记录`;
+    case 'get_contact_profile': return `找到 ${result.contacts.length} 位联系人画像`;
+    default: return '已返回结果';
+  }
+}
+
+// 保留原始结果的预览，供展开详情时查看。
 function summarizeToolResult(result) {
   if (result === null || result === undefined) return '';
   try {

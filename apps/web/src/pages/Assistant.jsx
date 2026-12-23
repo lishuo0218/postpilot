@@ -1,8 +1,7 @@
 /**
  * AI 助手页面
  *
- * 与「写信助手」不同：这里走 Agent 的 ReAct 循环，模型会真实调用 21 个工具
- * （查邮件、搜索、分析、回复、转发、提醒等），并把每一步执行过程实时展示出来。
+ * 通过流式事件展示 Agent 的工具调用、操作确认和提问。
  */
 
 import { useState, useRef, useEffect, useCallback, useImperativeHandle } from 'react';
@@ -12,179 +11,12 @@ import { escapeHtml } from '../lib/utils'
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { useToast } from '../lib/useToast';
-import { agentChatStream } from '../lib/agentApi';
+import { agentChatStream, toolResultDescription } from '../lib/agentApi';
 import { subscribe } from '../lib/wsClient';
+import { AskUserCard, ConfirmationCard, ToolSteps } from './AssistantActivity';
 import styles from './Assistant.module.css';
 
 const EXAMPLES = ['生成今日邮件简报', '查看未读邮件', '整理需要回复的邮件', '列出我的提醒'];
-
-function formatJson(value) {
-  if (value === null || value === undefined) return '';
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
-
-function StepStatus({ status }) {
-  if (status === 'running') {
-    return <span className={styles.statusRunning}>执行中</span>;
-  }
-  if (status === 'confirm') {
-    return <span className={styles.statusConfirm}>待确认</span>;
-  }
-  if (status === 'failed') {
-    return <span className={styles.statusFailed}>失败</span>;
-  }
-  return <span className={styles.statusDone}>完成</span>;
-}
-
-/**
- * Agent 提问卡片：展示问题与候选项，支持单选 / 多选 / 自由输入
- * 用户作答后作为新的用户消息发送，Agent 据此继续执行
- */
-function AskUserCard({ askUser, disabled, onAnswer }) {
-  const question = askUser.question || '';
-  const options = Array.isArray(askUser.options) ? askUser.options : [];
-  const multi = !!askUser.multi_select;
-  const [selected, setSelected] = useState(() => new Set());
-  const [custom, setCustom] = useState('');
-
-  function toggle(index) {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (multi) {
-        if (next.has(index)) next.delete(index);
-        else next.add(index);
-      } else {
-        if (next.has(index)) next.clear();
-        else { next.clear(); next.add(index); }
-      }
-      return next;
-    });
-  }
-
-  function submit(preset) {
-    let answer = preset;
-    if (answer === undefined) {
-      if (options.length > 0 && !custom.trim()) {
-        if (selected.size === 0) return;
-        answer = Array.from(selected)
-          .sort((a, b) => a - b)
-          .map((i) => options[i])
-          .join('；');
-      } else {
-        answer = custom.trim();
-      }
-    }
-    if (!answer) return;
-    onAnswer(answer);
-  }
-
-  return (
-    <div className={styles.askCard}>
-      <div className={styles.askTitle}>
-        <Icon name="helpCircle" size={15} />
-        需要你的补充
-      </div>
-      <div className={styles.askQuestion}>{question}</div>
-
-      {options.length > 0 && (
-        <div className={styles.askOptions}>
-          {options.map((option, index) => {
-            const active = selected.has(index);
-            return (
-              <button
-                key={option}
-                type="button"
-                className={active ? `${styles.askOption} ${styles.askOptionActive}` : styles.askOption}
-                onClick={() => {
-                  if (multi) toggle(index);
-                  else submit(option);
-                }}
-                disabled={disabled}
-                data-disabled-reason="只能回答当前待处理的问题"
-              >
-                <span className={styles.askOptionIndex}>{multi ? (active ? '✓' : '') : index + 1}</span>
-                {option}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      <div className={styles.askFooter}>
-        <input
-          className={styles.askInput}
-          value={custom}
-          placeholder={options.length > 0 ? '也可以直接输入你的回答…' : '请输入你的回答…'}
-          onChange={(e) => setCustom(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          disabled={disabled}
-        />
-        {(options.length === 0 || multi || custom.trim()) && (
-          <Button size="sm" icon="send" onClick={() => submit()} disabled={disabled} data-disabled-reason="只能回答当前待处理的问题">
-            回答
-          </Button>
-        )}
-      </div>
-
-      {multi && selected.size > 0 && (
-        <Button size="sm" variant="outline" onClick={() => submit()} disabled={disabled} data-disabled-reason="只能回答当前待处理的问题">
-          提交所选（{selected.size} 项）
-        </Button>
-      )}
-    </div>
-  );
-}
-
-function ToolSteps({ steps }) {
-  if (!steps || steps.length === 0) return null;
-
-  return (
-    <div className={styles.steps}>
-      <div className={styles.stepsTitle}>
-        <Icon name="sparkles" size={14} />
-        执行过程
-      </div>
-      {steps.map((step, index) => (
-        <details
-          key={step.id || step.name + index}
-          className={styles.step}
-
-        >
-          <summary className={styles.stepSummary}>
-            <span className={styles.stepIndex}>{index + 1}</span>
-            <span className={styles.stepLabel}>{step.label || step.name}</span>
-            <StepStatus status={step.status} />
-          </summary>
-          <div className={styles.stepBody}>
-            <div className={styles.stepRow}>
-              <span className={styles.stepRowKey}>工具</span>
-              <code className={styles.stepCode}>{step.name}</code>
-            </div>
-            <div className={styles.stepRow}>
-              <span className={styles.stepRowKey}>参数</span>
-              <code className={styles.stepCode}>{formatJson(step.arguments) || '—'}</code>
-            </div>
-            {step.summary && (
-              <div className={styles.stepRow}>
-                <span className={styles.stepRowKey}>结果</span>
-                <code className={styles.stepCode}>{step.summary}</code>
-              </div>
-            )}
-          </div>
-        </details>
-      ))}
-    </div>
-  );
-}
 
 export default function AssistantPage({ ref, visible }) {
   const { compose, refreshMail } = useWorkspace()
@@ -196,10 +28,11 @@ export default function AssistantPage({ ref, visible }) {
   const [learnToastText, setLearnToastText] = useState('');
   const abortRef = useRef(null);
   const listRef = useRef(null);
+  const followLatest = useRef(true);
 
   // 自动滚动到底部
   useEffect(() => {
-    if (visible && listRef.current) {
+    if (visible && listRef.current && followLatest.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
   }, [messages, visible]);
@@ -217,12 +50,13 @@ export default function AssistantPage({ ref, visible }) {
   }, []);
 
   const handleSend = useCallback(
-    async (overrideText, reply) => {
+    async (overrideText, reply, response) => {
       const content = (overrideText === undefined ? input : overrideText).trim();
       if (streaming || abortRef.current) { toast.info('请等待当前回答完成'); return }
       if (!content) return;
 
       setInput('');
+      followLatest.current = true;
 
       const userMsg = { role: 'user', content };
       const history = messages
@@ -230,7 +64,9 @@ export default function AssistantPage({ ref, visible }) {
         .map((m) => ({ role: m.role, content: m.content }));
 
       setMessages((prev) => [
-        ...prev,
+        ...(response ? prev.map((message, index) => (
+          index === prev.length - 1 ? { ...message, response } : message
+        )) : prev),
         userMsg,
         { role: 'assistant', content: '', steps: [], progress: '', pending: true, reply },
       ]);
@@ -271,7 +107,7 @@ export default function AssistantPage({ ref, visible }) {
             updateLast((last) => ({
               ...last,
               steps: (last.steps || []).map((step) =>
-                step.id === payload.id
+                step.id === payload.id && step.status === 'running'
                   ? {
                       ...step,
                       status: payload.needsConfirmation
@@ -280,6 +116,7 @@ export default function AssistantPage({ ref, visible }) {
                           ? 'success'
                           : 'failed',
                       summary: payload.summary,
+                      description: toolResultDescription(payload),
                     }
                   : step
               ),
@@ -290,6 +127,7 @@ export default function AssistantPage({ ref, visible }) {
               ...last,
               content: data.content || '',
               askUser: data.askUser || null,
+              completed: true,
               references: Array.isArray(data.references) ? data.references : [],
               pending: false,
               progress: '',
@@ -325,6 +163,7 @@ export default function AssistantPage({ ref, visible }) {
     handleStop();
     setMessages([]);
     setInput('');
+    followLatest.current = true;
   }, [handleStop]);
 
   useImperativeHandle(ref, () => ({ send: handleSend, clear: handleClear }))
@@ -358,7 +197,10 @@ export default function AssistantPage({ ref, visible }) {
   return (
     <div className={styles.page}>
       <div className={styles.chat}>
-        <div className={styles.list} ref={listRef}>
+        <div className={styles.list} ref={listRef} onScroll={(event) => {
+          const list = event.currentTarget;
+          followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+        }}>
           {messages.length === 0 ? (
             <div className={styles.empty}>
               <div className={styles.emptyIcon}>
@@ -383,21 +225,30 @@ export default function AssistantPage({ ref, visible }) {
               </div>
             </div>
           ) : (
-            messages.map((msg, index) =>
-              msg.role === 'user' ? (
+            messages.map((msg, index) => {
+              if (msg.role === 'user') return (
                 <div key={index} className={styles.userRow}>
                   <div className={styles.userBubble}>{msg.content}</div>
                   <div className={styles.avatar}>
                     <Icon name="user" size={16} />
                   </div>
                 </div>
-              ) : (
+              );
+
+              const confirmations = msg.steps?.filter((step) => step.status === 'confirm') || [];
+              const actionActive = msg.completed && !msg.error && !streaming && index === messages.length - 1;
+              const confirmationVisible = !msg.pending && confirmations.length > 0;
+              const repeatsConfirmation = confirmationVisible
+                && confirmations.some((step) => msg.content?.trim() === step.description?.trim());
+              const showContent = msg.content && !msg.askUser && !repeatsConfirmation;
+
+              return (
                 <div key={index} className={styles.agentRow}>
                   <div className={styles.agentAvatar}>
                     <Icon name="sparkles" size={16} />
                   </div>
                   <div className={styles.agentBody}>
-                    <ToolSteps steps={msg.steps} />
+                    <ToolSteps steps={msg.steps} pending={msg.pending} awaitingConfirmation={actionActive} />
 
                     {Array.isArray(msg.references) && msg.references.length > 0 && (
                       <details className={styles.referencesBox}>
@@ -419,30 +270,48 @@ export default function AssistantPage({ ref, visible }) {
                       </details>
                     )}
 
-                    {msg.progress && (
+                    {msg.progress && !msg.steps?.length && (
                       <div className={styles.progress}>
                         <span className={styles.progressDot} />
                         {msg.progress}
                       </div>
                     )}
 
-                    {msg.content && <div className={styles.agentText}>{msg.content}</div>}
+                    {showContent && <div className={styles.agentText}>{msg.content}</div>}
 
-                    {!msg.pending && msg.content && !msg.askUser && <button className="action tinted" onClick={() => compose({
+                    {!msg.pending && showContent && !confirmationVisible && <button className="action tinted" onClick={() => compose({
                       ...msg.reply,
                       plain: true, plainText: msg.content,
                       body: escapeHtml(msg.content).replaceAll('\n', '<br>'),
                     })}>放入写信窗口</button>}
 
-                    {!msg.pending && msg.askUser && (
-                      <AskUserCard
-                        askUser={msg.askUser}
-                        disabled={streaming || index !== messages.length - 1}
-                        onAnswer={handleSend}
+                    {confirmationVisible && (
+                      <ConfirmationCard
+                        steps={confirmations}
+                        active={actionActive}
+                        response={msg.response}
+                        onDecision={(confirm) => handleSend(
+                          confirm ? '确认执行' : '取消这些操作，不要执行。',
+                          undefined,
+                          confirm ? 'confirmed' : 'cancelled',
+                        )}
                       />
                     )}
 
-                    {msg.pending && !msg.content && !msg.progress && (
+                    {!msg.pending && msg.askUser && (
+                      <AskUserCard
+                        askUser={msg.askUser}
+                        active={actionActive}
+                        response={msg.response}
+                        onAnswer={(answer) => handleSend(
+                          confirmations.length ? `我的回答：${answer}` : answer,
+                          undefined,
+                          'answered',
+                        )}
+                      />
+                    )}
+
+                    {msg.pending && !msg.content && !msg.progress && !msg.steps?.length && (
                       <div className={styles.progress}>
                         <span className={styles.progressDot} />
                         思考中…
@@ -457,8 +326,8 @@ export default function AssistantPage({ ref, visible }) {
                     )}
                   </div>
                 </div>
-              )
-            )
+              );
+            })
           )}
         </div>
 
