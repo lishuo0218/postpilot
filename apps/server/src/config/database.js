@@ -530,20 +530,21 @@ async function initDatabase() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
 
-    // ====== 企业微信应用消息推送相关字段 ======
-    // inbox_settings 增加企业微信推送配置字段
-    const wecomPushSettingsColumns = [
+    // ====== 收件箱推送配置 ======
+    const inboxPushSettingsColumns = [
       { name: 'wecom_push_enabled', def: 'TINYINT(1) DEFAULT 0' },
       { name: 'wecom_corp_id', def: 'VARCHAR(255) DEFAULT NULL' },
       { name: 'wecom_agent_id', def: 'VARCHAR(50) DEFAULT NULL' },
       { name: 'wecom_corp_secret_encrypted', def: 'TEXT DEFAULT NULL' },
       { name: 'wecom_encryption_iv', def: 'VARCHAR(64) DEFAULT NULL' },
       { name: 'wecom_to_user', def: 'VARCHAR(255) DEFAULT NULL' },
-      { name: 'wecom_message_mode', def: "ENUM('personal', 'enterprise') NOT NULL DEFAULT 'personal'" }
+      { name: 'wecom_message_mode', def: "ENUM('personal', 'enterprise') NOT NULL DEFAULT 'personal'" },
+      { name: 'feishu_push_enabled', def: 'TINYINT(1) NOT NULL DEFAULT 0' },
+      { name: 'feishu_webhook_encrypted', def: 'TEXT DEFAULT NULL' }
     ];
     const [inboxSettingsCols3] = await connection.query(`SHOW COLUMNS FROM inbox_settings`);
     const inboxSettingsColNames3 = inboxSettingsCols3.map(function (c) { return c.Field; });
-    for (const col of wecomPushSettingsColumns) {
+    for (const col of inboxPushSettingsColumns) {
       if (inboxSettingsColNames3.indexOf(col.name) === -1) {
         try {
           await connection.query(`ALTER TABLE inbox_settings ADD COLUMN ${col.name} ${col.def}`);

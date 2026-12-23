@@ -6,11 +6,11 @@ import { MailProviderIcon } from '../components/MailProviderIcon';
 /**
  * 系统配置页面
  *
- * 三部分：邮箱账号管理 + AI 模型配置 + 企业微信推送配置
+ * 邮箱账号、AI 模型和消息推送配置
  * - 邮箱账号卡片网格 + 分步绑定向导
  * - 一键收发连接测试与友好状态展示
  * - AI 模型配置（API Key / API 地址 / 模型名 + 预设服务商 + 测试连接）
- * - 企业微信推送配置
+ * - 企业微信和飞书推送配置
  */
 
 import { useState, useEffect, useCallback } from 'react';
@@ -32,6 +32,9 @@ import {
   fetchWecomPushSettings,
   saveWecomPushSettings,
   testWecomPush,
+  fetchFeishuPushSettings,
+  saveFeishuPushSettings,
+  testFeishuPush,
 } from '../lib/smtpApi';
 import {
   fetchAiConfig,
@@ -80,6 +83,12 @@ export default function SettingsPage() {
   const [wecomSaving, setWecomSaving] = useState(false);
   const [wecomTesting, setWecomTesting] = useState(false);
 
+  const [feishuSettings, setFeishuSettings] = useState(null);
+  const [feishuWebhook, setFeishuWebhook] = useState('');
+  const [feishuLoading, setFeishuLoading] = useState(true);
+  const [feishuSaving, setFeishuSaving] = useState(false);
+  const [feishuTesting, setFeishuTesting] = useState(false);
+
   /* ---------- 加载 SMTP 配置 ---------- */
   const loadConfigs = useCallback(async () => {
     setLoading(true);
@@ -127,11 +136,23 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const loadFeishuSettings = useCallback(async () => {
+    setFeishuLoading(true);
+    try {
+      setFeishuSettings(await fetchFeishuPushSettings());
+    } catch (err) {
+      toast.error(err.message || '加载飞书推送配置失败');
+    } finally {
+      setFeishuLoading(false);
+    }
+  }, [toast]);
+
   useEffect(() => {
     loadConfigs();
     loadAiConfig();
     loadWecomSettings();
-  }, [loadConfigs, loadAiConfig, loadWecomSettings]);
+    loadFeishuSettings();
+  }, [loadConfigs, loadAiConfig, loadWecomSettings, loadFeishuSettings]);
 
   /* ---------- 邮箱编辑 ---------- */
   const openNew = () => {
@@ -296,6 +317,33 @@ export default function SettingsPage() {
     }
   };
 
+  const handleSaveFeishu = async () => {
+    setFeishuSaving(true);
+    try {
+      const webhookUrl = feishuWebhook.trim();
+      await saveFeishuPushSettings({ enabled: feishuSettings.enabled, webhook_url: webhookUrl });
+      setFeishuSettings({ ...feishuSettings, has_webhook: feishuSettings.has_webhook || !!webhookUrl });
+      setFeishuWebhook('');
+      toast.success('飞书推送配置已保存');
+    } catch (err) {
+      toast.error(err.message || '保存飞书推送配置失败');
+    } finally {
+      setFeishuSaving(false);
+    }
+  };
+
+  const handleTestFeishu = async () => {
+    setFeishuTesting(true);
+    try {
+      await testFeishuPush();
+      toast.success('测试卡片已发送，请查看飞书群');
+    } catch (err) {
+      toast.error(err.message || '飞书测试推送失败');
+    } finally {
+      setFeishuTesting(false);
+    }
+  };
+
   /* ---------- 渲染 ---------- */
   return (
     <div className={styles.page}>
@@ -310,7 +358,7 @@ export default function SettingsPage() {
       />
 
       <Segments label="设置分类" value={tab} onChange={setTab}
-        options={[['mail','邮箱账号'], ['ai','AI 模型'], ['wecom','企业微信']]}/>
+        options={[['mail','邮箱账号'], ['ai','AI 模型'], ['wecom','企业微信'], ['feishu','飞书']]}/>
       {/* ============ SMTP 配置列表 ============ */}
       <section hidden={tab !== 'mail'} className={styles.section}>
         <div className={styles.sectionHeader}>
@@ -589,7 +637,7 @@ export default function SettingsPage() {
               </FormField>
             </div>
 
-            <div className={styles.wecomActions}>
+            <div className={styles.pushActions}>
               <Button
                 variant="outline"
                 size="sm"
@@ -606,6 +654,74 @@ export default function SettingsPage() {
                 size="sm"
                 onClick={handleSaveWecom}
                 loading={wecomSaving}
+              >
+                保存配置
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section hidden={tab !== 'feishu'} className={styles.section}>
+        <div className={styles.sectionHeader}>
+          <div className={styles.sectionTitle}>
+            <Icon name="bell" size={18} />
+            <span>飞书推送</span>
+          </div>
+        </div>
+
+        {feishuLoading && <div className={styles.loadingState}><Spinner size="sm" /></div>}
+        {!feishuLoading && !feishuSettings && (
+          <div className={styles.sectionBody}>
+            <Button variant="outline" size="sm" onClick={loadFeishuSettings}>重新加载</Button>
+          </div>
+        )}
+        {!feishuLoading && feishuSettings && (
+          <div className={styles.sectionBody}>
+            <FormField label="启用推送" hint="新邮件卡片将发送到该机器人所在的群。">
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  aria-label="启用飞书推送"
+                  checked={feishuSettings.enabled}
+                  disabled={feishuSaving || feishuTesting}
+                  onChange={(e) => setFeishuSettings({ ...feishuSettings, enabled: e.target.checked })}
+                />
+                <span className={styles.slider} />
+              </label>
+            </FormField>
+            <FormField
+              label="Webhook 地址"
+              hint={feishuSettings.has_webhook ? '地址已保存，留空会保留原地址。' : '在飞书群设置中添加自定义机器人，复制 Webhook 地址。'}
+            >
+              <Input
+                type="password"
+                aria-label="飞书 Webhook 地址"
+                autoComplete="off"
+                value={feishuWebhook}
+                disabled={feishuSaving || feishuTesting}
+                placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…"
+                onChange={(e) => setFeishuWebhook(e.target.value)}
+              />
+            </FormField>
+            <div className={styles.pushActions}>
+              <Button
+                variant="outline"
+                size="sm"
+                icon="send"
+                onClick={handleTestFeishu}
+                loading={feishuTesting}
+                disabled={!feishuSettings.has_webhook || !!feishuWebhook.trim() || feishuSaving}
+                data-disabled-reason={feishuTesting ? '正在发送测试消息' : '请先保存 Webhook 地址'}
+              >
+                发送测试
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={handleSaveFeishu}
+                loading={feishuSaving}
+                disabled={feishuTesting}
               >
                 保存配置
               </Button>

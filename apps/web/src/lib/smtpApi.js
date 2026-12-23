@@ -116,3 +116,19 @@ export async function saveWecomPushSettings(data) {
 export async function testWecomPush() {
   return api('/api/smtp/wecom-push/test', { method: 'POST' });
 }
+
+export async function fetchFeishuPushSettings() {
+  return api('/api/smtp/feishu-push/settings');
+}
+
+export async function saveFeishuPushSettings(data) {
+  return api('/api/smtp/feishu-push/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+}
+
+export async function testFeishuPush() {
+  return api('/api/smtp/feishu-push/test', { method: 'POST' });
+}

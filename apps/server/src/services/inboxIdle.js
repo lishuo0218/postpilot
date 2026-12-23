@@ -4,6 +4,7 @@ const { pool } = require('../config/database');
 const { decrypt } = require('../utils/encryption');
 const { handleNewEmailsForward } = require('./autoForward');
 const { handleNewEmailsPush } = require('./wecomPush');
+const { handleNewEmailsFeishuPush } = require('./feishuPush');
 const { assertPublicImapHost } = require('../utils/netGuard');
 const { ensureUidValidity, fetchAndStoreMessages } = require('./inboxSync');
 const { enqueueInboxEmailsLearning } = require('./knowledgeLearner');
@@ -417,6 +418,9 @@ async function fetchNewEmails(entry, options) {
         // 触发企业微信推送
         handleNewEmailsPush(entry.userId, result.newEmailIds).catch(function (err) {
           console.error(tag + ' 企业微信推送触发失败:', err.message);
+        });
+        handleNewEmailsFeishuPush(entry.userId, result.newEmailIds).catch(function (err) {
+          console.error(tag + ' 飞书推送触发失败:', err.message);
         });
         // 触发知识库异步增量学习
         enqueueInboxEmailsLearning(entry.userId, result.newEmailIds);

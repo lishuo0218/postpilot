@@ -276,7 +276,7 @@
   gap: var(--space-4);
 }
 
-.wecomActions {
+.pushActions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;

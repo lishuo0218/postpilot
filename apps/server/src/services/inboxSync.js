@@ -8,6 +8,7 @@ const { decrypt } = require('../utils/encryption');
 const { assertPublicImapHost } = require('../utils/netGuard');
 const { handleNewEmailsForward } = require('./autoForward');
 const { handleNewEmailsPush } = require('./wecomPush');
+const { handleNewEmailsFeishuPush } = require('./feishuPush');
 const { enqueueInboxEmailsLearning } = require('./knowledgeLearner');
 
 // 拉取邮件的时间范围（天）
@@ -87,6 +88,9 @@ async function syncUserInbox(userId) {
       // 触发企业微信推送
       handleNewEmailsPush(userId, allNewEmailIds).catch(function (err) {
         console.error('用户 ' + userId + ' 企业微信推送触发失败:', err.message);
+      });
+      handleNewEmailsFeishuPush(userId, allNewEmailIds).catch(function (err) {
+        console.error('用户 ' + userId + ' 飞书推送触发失败:', err.message);
       });
       // 触发知识库异步增量学习
       enqueueInboxEmailsLearning(userId, allNewEmailIds);
