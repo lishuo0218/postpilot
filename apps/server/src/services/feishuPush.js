@@ -6,6 +6,8 @@ const { isUserAllowed } = require('./userAccess');
 
 const TENANT_TOKEN_URL = 'https://accounts.feishu.cn/oauth/v3/token';
 const MESSAGE_URL = 'https://open.feishu.cn/open-apis/im/v1/messages';
+const INVALID_TOKEN = 99991663;
+const MISSING_SCOPE = 99991672;
 const SEND_INTERVAL_MS = 250;
 const sendQueues = new Map();
 const tokenCache = new Map();
@@ -131,11 +133,24 @@ async function postCard(userId, config, card, receiveIdType) {
     msg_type: 'interactive',
     content: JSON.stringify(card)
   };
+  const cached = tokenCache.get(userId);
   const token = await getTenantToken(userId, config);
   let result = await postFeishu(url, payload, token);
-  if (result.code === 99991663) {
+  // 已缓存的凭证可能早于应用权限的发布。
+  if (result.code === INVALID_TOKEN || (result.code === MISSING_SCOPE && cached?.token === token)) {
     if (tokenCache.get(userId)?.token === token) tokenCache.delete(userId);
     result = await postFeishu(url, payload, await getTenantToken(userId, config));
+  }
+  if (result.code === MISSING_SCOPE) {
+    const violations = result.error?.permission_violations;
+    const scopes = Array.isArray(violations)
+      ? [...new Set(violations
+        .map(item => item?.subject)
+        .filter(scope => typeof scope === 'string' && /^[a-z][a-z0-9_.-]*(?::[a-z0-9_.-]+){1,4}$/.test(scope) && scope.length <= 100))]
+        .slice(0, 4)
+      : [];
+    const required = scopes.join('、') || 'im:message:send_as_bot';
+    throw new Error(`飞书应用缺少接口权限（错误码 ${MISSING_SCOPE}）。请在飞书开放平台的「权限管理」检查 ${required}，发布新版本后再测试。`);
   }
   if (result.code !== 0) {
     throw new Error(`飞书推送失败（错误码 ${result.code}），请检查应用发消息权限和接收目标`);
