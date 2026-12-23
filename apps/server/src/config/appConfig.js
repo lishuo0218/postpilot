@@ -78,6 +78,11 @@ function getAppConfig(env = process.env) {
   const mtlsMode = (rawMtls === 'true' || rawMtls === 'false' || rawMtls === 'auto') ? rawMtls : 'auto';
   const mtlsClientUserMap = parseMtlsClientUserMap(env.MTLS_CLIENT_USER_MAP);
 
+  const feishuSsoAppId = String(env.FEISHU_SSO_APP_ID || '').trim();
+  const feishuSsoAppSecret = String(env.FEISHU_SSO_APP_SECRET || '').trim();
+  const feishuSsoEnabled = Boolean(feishuSsoAppId && feishuSsoAppSecret);
+  const feishuSsoRedirectUri = String(env.FEISHU_SSO_REDIRECT_URI || '').trim() || (publicBaseUrl + '/api/auth/feishu/callback');
+
   return {
     port,
     httpsPort,
@@ -94,7 +99,11 @@ function getAppConfig(env = process.env) {
     oidcRedirectUri,
     oidcPostLogoutUri,
     mtlsMode,
-    mtlsClientUserMap
+    mtlsClientUserMap,
+    feishuSsoEnabled,
+    feishuSsoAppId,
+    feishuSsoAppSecret,
+    feishuSsoRedirectUri
   };
 }
 

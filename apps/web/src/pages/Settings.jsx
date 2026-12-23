@@ -14,6 +14,7 @@ import { MailProviderIcon } from '../components/MailProviderIcon';
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../components/PageHeader';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
@@ -35,6 +36,8 @@ import {
   fetchFeishuPushSettings,
   saveFeishuPushSettings,
   testFeishuPush,
+  fetchFeishuSsoStatus,
+  unbindFeishuAccount,
 } from '../lib/smtpApi';
 import {
   fetchAiConfig,
@@ -88,6 +91,10 @@ export default function SettingsPage() {
   const [feishuLoading, setFeishuLoading] = useState(true);
   const [feishuSaving, setFeishuSaving] = useState(false);
   const [feishuTesting, setFeishuTesting] = useState(false);
+  const [feishuSso, setFeishuSso] = useState(null);
+  const [feishuSsoLoading, setFeishuSsoLoading] = useState(true);
+  const [feishuUnbinding, setFeishuUnbinding] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
   const canTestFeishu = !!feishuSettings?.has_secret && !!feishuSettings.app_id && !!feishuSettings.receive_id &&
     !!feishuForm.summary_enabled === !!feishuSettings.summary_enabled &&
     feishuForm.app_id.trim() === feishuSettings.app_id &&
@@ -153,12 +160,45 @@ export default function SettingsPage() {
     }
   }, [toast]);
 
+  const loadFeishuSsoStatus = useCallback(async () => {
+    setFeishuSsoLoading(true);
+    try {
+      const status = await fetchFeishuSsoStatus();
+      setFeishuSso(status);
+    } catch {
+      setFeishuSso(null);
+    } finally {
+      setFeishuSsoLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadConfigs();
     loadAiConfig();
     loadWecomSettings();
     loadFeishuSettings();
-  }, [loadConfigs, loadAiConfig, loadWecomSettings, loadFeishuSettings]);
+    loadFeishuSsoStatus();
+  }, [loadConfigs, loadAiConfig, loadWecomSettings, loadFeishuSettings, loadFeishuSsoStatus]);
+
+  useEffect(() => {
+    const requestedTab = searchParams.get('tab');
+    if (requestedTab === 'feishu') setTab('feishu');
+    const bindResult = searchParams.get('feishu_bind');
+    if (!bindResult) return;
+    if (bindResult === 'success') {
+      toast.success('飞书账号绑定成功，现在可以从飞书工作台免登进入');
+      loadFeishuSsoStatus();
+    } else if (bindResult === 'conflict') {
+      toast.error('该飞书账号已绑定其他邮局账号，请先解绑后再试');
+    } else if (bindResult === 'disabled') {
+      toast.error('管理员尚未启用飞书工作台免登（FEISHU_SSO_APP_ID / FEISHU_SSO_APP_SECRET）');
+    } else {
+      toast.error('飞书账号绑定失败，请重试');
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('feishu_bind');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams, toast, loadFeishuSsoStatus]);
 
   /* ---------- 邮箱编辑 ---------- */
   const openNew = () => {
@@ -347,6 +387,23 @@ export default function SettingsPage() {
       toast.error(err.message || '飞书测试推送失败');
     } finally {
       setFeishuTesting(false);
+    }
+  };
+
+  const handleBindFeishu = () => {
+    window.location.href = '/api/auth/feishu/start?mode=bind&next=' + encodeURIComponent('/settings?tab=feishu');
+  };
+
+  const handleUnbindFeishu = async () => {
+    setFeishuUnbinding(true);
+    try {
+      await unbindFeishuAccount();
+      toast.success('已解除飞书账号绑定');
+      await loadFeishuSsoStatus();
+    } catch (err) {
+      toast.error(err.message || '解除飞书绑定失败');
+    } finally {
+      setFeishuUnbinding(false);
     }
   };
 
@@ -768,6 +825,59 @@ export default function SettingsPage() {
                 保存配置
               </Button>
             </div>
+          </div>
+        )}
+
+        <div className={styles.sectionHeader} style={{ borderTop: '1px solid var(--border, #e5e7eb)', marginTop: 12 }}>
+          <div className={styles.sectionTitle}>
+            <Icon name="link" size={18} />
+            <span>工作台免登绑定</span>
+          </div>
+        </div>
+        {feishuSsoLoading && <div className={styles.loadingState}><Spinner size="sm" /></div>}
+        {!feishuSsoLoading && feishuSso && (
+          <div className={styles.sectionBody}>
+            {!feishuSso.enabled ? (
+              <FormField
+                label="绑定状态"
+                hint="需在服务端配置环境变量 FEISHU_SSO_APP_ID 和 FEISHU_SSO_APP_SECRET 后启用飞书工作台免登。"
+              >
+                <Badge variant="default">未启用</Badge>
+              </FormField>
+            ) : (
+              <>
+                <FormField
+                  label="绑定状态"
+                  hint={feishuSso.bound
+                    ? `已绑定${feishuSso.binding?.feishu_name ? `：${feishuSso.binding.feishu_name}` : ''}${feishuSso.binding?.feishu_email ? `（${feishuSso.binding.feishu_email}）` : ''}，Open ID 尾号 ${feishuSso.binding?.open_id_tail || ''}`
+                    : '绑定后可从飞书工作台直接免登进入收件箱。'}
+                >
+                  <Badge variant={feishuSso.bound ? 'success' : 'default'}>
+                    {feishuSso.bound ? '已绑定' : '未绑定'}
+                  </Badge>
+                </FormField>
+                <div className={styles.pushActions}>
+                  {feishuSso.bound && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      loading={feishuUnbinding}
+                      onClick={handleUnbindFeishu}
+                    >
+                      解除绑定
+                    </Button>
+                  )}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={feishuUnbinding}
+                    onClick={handleBindFeishu}
+                  >
+                    {feishuSso.bound ? '重新绑定飞书账号' : '绑定飞书账号'}
+                  </Button>
+                </div>
+              </>
+            )}
           </div>
         )}
       </section>

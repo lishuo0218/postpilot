@@ -21,11 +21,21 @@ function safeRedirect(raw) {
   return raw;
 }
 
+const FEISHU_ERROR_MESSAGES = {
+  feishu_unbound: '当前飞书账号尚未绑定邮局账号。请先登录邮局，再前往「设置 → 飞书」完成绑定。',
+  feishu_forbidden: '该邮局账号当前不可登录（待审批或已禁用），请联系管理员。',
+  feishu_disabled: '飞书工作台免登尚未启用，请联系管理员配置。',
+  feishu_state: '飞书登录校验已过期，请重新从工作台打开。',
+  feishu_failed: '飞书免登失败，请稍后重试或使用原方式登录。',
+};
+
 export default function LoginPage() {
   const { isLoggedIn, authMode, hasAdmin, allowRegister, loading, refresh } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirectTo = safeRedirect(searchParams.get('redirect'));
+  const feishuErrorCode = searchParams.get('error');
+  const feishuErrorMsg = FEISHU_ERROR_MESSAGES[feishuErrorCode] || '';
 
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [username, setUsername] = useState('');
@@ -34,8 +44,12 @@ export default function LoginPage() {
   const [nickname, setNickname] = useState('');
   const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(feishuErrorMsg);
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (feishuErrorMsg) setError(feishuErrorMsg);
+  }, [feishuErrorMsg]);
 
   useEffect(() => {
     if (loading) return;
@@ -43,17 +57,47 @@ export default function LoginPage() {
       navigate(redirectTo, { replace: true });
       return;
     }
-    if (authMode === 'oidc') {
+    if (authMode === 'oidc' && !feishuErrorMsg) {
       window.location.href = buildSsoLoginUrl(redirectTo);
     }
-  }, [loading, isLoggedIn, authMode, navigate, redirectTo]);
+  }, [loading, isLoggedIn, authMode, navigate, redirectTo, feishuErrorMsg]);
 
-  if (loading || isLoggedIn || authMode === 'oidc') {
+  if (loading || isLoggedIn) {
     return (
       <div className={styles.page}>
         <div className={styles.loadingWrap}>
           <img src="/favicon.svg" width="56" height="56" alt="" />
           <Spinner size="lg" />
+        </div>
+      </div>
+    );
+  }
+
+  if (authMode === 'oidc') {
+    if (!feishuErrorMsg) {
+      return (
+        <div className={styles.page}>
+          <div className={styles.loadingWrap}>
+            <img src="/favicon.svg" width="56" height="56" alt="" />
+            <Spinner size="lg" />
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className={styles.page}>
+        <div className={styles.card}>
+          <div className={styles.brand}>
+            <img src="/favicon.svg" width="48" height="48" alt="" />
+            <h1>飞书免登提示</h1>
+          </div>
+          <div className={styles.error}>{feishuErrorMsg}</div>
+          <Button
+            variant="primary"
+            onClick={() => { window.location.href = buildSsoLoginUrl('/settings?tab=feishu'); }}
+          >
+            前往登录并绑定
+          </Button>
         </div>
       </div>
     );

@@ -11,6 +11,18 @@ const { verifyToken } = require('../utils/jwtUtils');
 const { getAppConfig } = require('../config/appConfig');
 const { hashPassword, verifyPassword, validateUsername, validatePasswordStrength } = require('../utils/localAuth');
 const { localAuthLimiter } = require('../middleware/rateLimit');
+const {
+  STATE_COOKIE_NAME: FEISHU_STATE_COOKIE,
+  STATE_TTL_MS: FEISHU_STATE_TTL_MS,
+  createStateToken: createFeishuStateToken,
+  verifyStateCookie: verifyFeishuStateCookie,
+  buildAuthorizeUrl: buildFeishuAuthorizeUrl,
+  exchangeCodeForUserInfo: exchangeFeishuCodeForUserInfo,
+  getFeishuBindingByUser,
+  findUserByFeishuIdentity,
+  bindFeishuIdentity,
+  unbindFeishuIdentity
+} = require('../services/feishuSso');
 
 const router = express.Router();
 
@@ -1118,6 +1130,157 @@ router.delete('/allowed-users/:id', authMiddleware, requireAdmin, async (req, re
   } catch (err) {
     console.error('移除用户失败:', err);
     res.status(500).json({ success: false, error: '移除用户失败' });
+  }
+});
+
+// ====== 飞书工作台免登 & 身份绑定 ======
+const feishuStateCookieOptions = {
+  httpOnly: true,
+  secure: isProduction,
+  sameSite: 'lax',
+  path: '/api/auth/feishu'
+};
+
+router.get('/feishu/status', authMiddleware, async (req, res) => {
+  try {
+    const config = getAppConfig();
+    const binding = await getFeishuBindingByUser(req.user.id);
+    res.json({
+      enabled: config.feishuSsoEnabled,
+      redirect_uri: config.feishuSsoRedirectUri,
+      bound: Boolean(binding),
+      binding: binding ? {
+        feishu_name: binding.feishu_name || null,
+        feishu_email: binding.feishu_email || null,
+        tenant_key: binding.tenant_key,
+        open_id_tail: binding.open_id.slice(-6),
+        updated_at: binding.updated_at
+      } : null
+    });
+  } catch (err) {
+    console.error('获取飞书免登绑定状态失败:', err.message);
+    res.status(500).json({ error: '获取飞书绑定状态失败' });
+  }
+});
+
+router.post('/feishu/unbind', authMiddleware, async (req, res) => {
+  try {
+    await unbindFeishuIdentity(req.user.id);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('解除飞书绑定失败:', err.message);
+    res.status(500).json({ error: '解除飞书绑定失败' });
+  }
+});
+
+router.get('/feishu/start', async (req, res) => {
+  const config = getAppConfig();
+  const mode = req.query.mode === 'bind' ? 'bind' : 'login';
+  if (!config.feishuSsoEnabled) {
+    if (mode === 'bind') {
+      return res.redirect('/settings?tab=feishu&feishu_bind=disabled');
+    }
+    return res.redirect('/login?error=feishu_disabled');
+  }
+
+  let bindUserId = null;
+  if (mode === 'bind') {
+    const token = req.cookies && req.cookies.token;
+    const verified = token ? verifyToken(token) : null;
+    const uid = verified && verified.decoded ? Number(verified.decoded.id) : 0;
+    if (!uid || !Number.isInteger(uid) || await getUserAccessStatus(uid) !== 'approved') {
+      return res.redirect('/login?redirect=' + encodeURIComponent('/settings?tab=feishu'));
+    }
+    bindUserId = uid;
+  }
+
+  const defaultNext = mode === 'bind' ? '/settings?tab=feishu' : '/inbox';
+  const next = sanitizeRedirectPath(typeof req.query.next === 'string' ? req.query.next : defaultNext);
+  const safeNext = next === '/' && mode === 'login' ? '/inbox' : next;
+  const { state, cookieValue } = createFeishuStateToken({ mode, userId: bindUserId, next: safeNext });
+  res.cookie(FEISHU_STATE_COOKIE, cookieValue, { ...feishuStateCookieOptions, maxAge: FEISHU_STATE_TTL_MS });
+  res.redirect(buildFeishuAuthorizeUrl({ state, config }));
+});
+
+router.get('/feishu/callback', async (req, res) => {
+  const config = getAppConfig();
+  const stateCookie = req.cookies && req.cookies[FEISHU_STATE_COOKIE];
+  res.clearCookie(FEISHU_STATE_COOKIE, feishuStateCookieOptions);
+
+  const stateData = verifyFeishuStateCookie(stateCookie, req.query.state);
+  if (!stateData) {
+    return res.redirect('/login?error=feishu_state');
+  }
+  const failRedirect = stateData.mode === 'bind'
+    ? '/settings?tab=feishu&feishu_bind=error'
+    : '/login?error=feishu_failed';
+
+  if (!config.feishuSsoEnabled || typeof req.query.code !== 'string' || !req.query.code) {
+    return res.redirect(failRedirect);
+  }
+
+  try {
+    const identity = await exchangeFeishuCodeForUserInfo(req.query.code, config);
+
+    if (stateData.mode === 'bind') {
+      if (await getUserAccessStatus(stateData.userId) !== 'approved') {
+        return res.redirect('/login?error=feishu_forbidden');
+      }
+      await bindFeishuIdentity(stateData.userId, identity);
+      return res.redirect('/settings?tab=feishu&feishu_bind=success');
+    }
+
+    const userId = await findUserByFeishuIdentity(identity.tenant_key, identity.open_id);
+    if (!userId) {
+      return res.redirect('/login?error=feishu_unbound');
+    }
+    if (await getUserAccessStatus(userId) !== 'approved') {
+      return res.redirect('/login?error=feishu_forbidden');
+    }
+
+    const [[allowedRow]] = await pool.query(
+      'SELECT user_id, username, nickname, email FROM allowed_users WHERE user_id = ? LIMIT 1',
+      [userId]
+    );
+    let role = Number(userId) === ADMIN_USER_ID ? 'admin' : 'user';
+    if (config.authMode === 'local') {
+      const [[localRow]] = await pool.query(
+        'SELECT username, nickname, email, role FROM local_users WHERE id = ? LIMIT 1',
+        [userId]
+      );
+      if (localRow?.role) role = localRow.role;
+      issueSessionCookies(res, {
+        id: userId,
+        username: localRow?.username || allowedRow?.username || ('user_' + userId),
+        nickname: localRow?.nickname || allowedRow?.nickname || identity.name || null,
+        email: localRow?.email || allowedRow?.email || identity.email || null,
+        role
+      });
+    } else {
+      issueSessionCookies(res, {
+        id: userId,
+        username: allowedRow?.username || ('user_' + userId),
+        nickname: allowedRow?.nickname || identity.name || null,
+        email: allowedRow?.email || identity.email || null,
+        role
+      });
+    }
+
+    SecurityLogger.log({
+      userId,
+      eventType: SecurityEvents.LOGIN_SUCCESS,
+      req,
+      details: { method: 'feishu_sso', tenant_key: identity.tenant_key },
+      success: true
+    }).catch(function () {});
+
+    return res.redirect(sanitizeRedirectPath(stateData.next || '/inbox'));
+  } catch (err) {
+    if (err.code === 'FEISHU_BIND_CONFLICT') {
+      return res.redirect('/settings?tab=feishu&feishu_bind=conflict');
+    }
+    console.error('飞书免登回调失败:', err.message);
+    return res.redirect(failRedirect);
   }
 });
 

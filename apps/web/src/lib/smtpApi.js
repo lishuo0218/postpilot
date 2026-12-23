@@ -132,3 +132,11 @@ export async function saveFeishuPushSettings(data) {
 export async function testFeishuPush() {
   return api('/api/smtp/feishu-push/test', { method: 'POST' });
 }
+
+export async function fetchFeishuSsoStatus() {
+  return api('/api/auth/feishu/status');
+}
+
+export async function unbindFeishuAccount() {
+  return api('/api/auth/feishu/unbind', { method: 'POST' });
+}

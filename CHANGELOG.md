@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **飞书工作台免登与身份绑定** — 支持通过 `FEISHU_SSO_APP_ID`、`FEISHU_SSO_APP_SECRET`（可选 `FEISHU_SSO_REDIRECT_URI`）启用全局飞书 OAuth2 免登入口（`/api/auth/feishu/start` → `/api/auth/feishu/callback`）。新增 `feishu_identity_map` 数据表按 `(tenant_key, open_id)` 绑定邮局账号，在「设置 → 飞书 → 工作台免登绑定」支持绑定、重绑与解绑；未绑定用户从工作台进入时在登录页给出引导提示，已绑定且通过白名单校验的用户直接免登进入收件箱（`/inbox`）。新增 `tests/feishuSso.test.js` 覆盖配置派生、签名状态校验与授权 URL 构造。
 - **飞书卡片 2.0 结构化摘要与流式更新** — 复用收件箱 AI 摘要能力输出概述、要点、待办、截止时间与回复要求；优先通过 CardKit（`cardkit:card:write`）以 `streaming_mode` 逐段更新摘要，未开通该权限时自动降级为普通消息 `PATCH` 更新。新增 `tests/feishuPush.test.js` 覆盖卡片构建与附件解析测试。
 - **飞书 AI 邮件摘要** — 可在「设置 → 飞书」按账号开启，默认关闭。开启后先发送邮件通知卡片，后台再使用该账号配置的 AI 模型生成一句话摘要并更新同一张卡片。
 - **飞书新邮件推送** — 在「设置 → 飞书」配置企业自建应用及接收目标，可向指定用户或群聊发送测试卡片，并与企业微信同时开启。实时收信和手动同步入库后都会发出卡片，显示邮件主题、发件人和收件时间，并提供「查看邮件」按钮。

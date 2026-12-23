@@ -810,6 +810,24 @@ async function initDatabase() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     `);
 
+    // ====== 飞书工作台免登身份绑定表 ======
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS feishu_identity_map (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        tenant_key VARCHAR(128) NOT NULL,
+        open_id VARCHAR(128) NOT NULL,
+        union_id VARCHAR(128) DEFAULT NULL,
+        feishu_name VARCHAR(255) DEFAULT NULL,
+        feishu_email VARCHAR(255) DEFAULT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_feishu_tenant_open (tenant_key, open_id),
+        UNIQUE KEY uk_feishu_user (user_id),
+        INDEX idx_feishu_union (tenant_key, union_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    `);
+
     // ====== 新版全能个人知识库表结构 & 旧版数据平滑迁移 ======
     await initKnowledgeTables(connection);
     await migrateLegacyKnowledgeData(connection);
