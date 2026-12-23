@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
-  Bell, Check, ChevronRight, CircleCheck, Expand, LayoutGrid, LogOut, Menu, Monitor,
+  Bell, Check, ChevronRight, CircleCheck, LayoutGrid, LogOut, Menu, Monitor,
   Moon, PanelLeft, Search, ShieldCheck, Sparkles, SquarePen, Sun, X,
 } from 'lucide-react'
 import { useAuth } from '../lib/useAuth'
@@ -14,7 +14,7 @@ import { useToast } from '../lib/useToast'
 import { Modal } from './Modal'
 import { Spinner } from './Spinner'
 import { Sidebar } from './Sidebar'
-import Assistant from '../pages/Assistant'
+import { AssistantPanel } from './AssistantPanel'
 
 const Compose = lazy(() => import('../pages/Compose'))
 const modes = [['light', '浅色', Sun], ['dark', '深色', Moon], ['system', '跟随系统', Monitor]]
@@ -225,15 +225,13 @@ function AccountShell() {
           <main id="mainContent" ref={content} hidden={standalone} className={['/', '/inbox', '/starred', '/compose'].includes(location.pathname) ? '' : 'page-space'}>
             <Suspense fallback={<Spinner/>}><Outlet/></Suspense>
           </main>
-          {panel && <button className="shade ai-shade" aria-label="关闭对话" onClick={() => setPanel(false)}/>}
-          <div className={standalone ? 'assistant expanded' : 'assistant panel'} hidden={!panel && !standalone}>
-            <header><h2><Sparkles/>AI 助手</h2>
-              <button className="icon push" aria-label="新对话" onClick={() => agent.current.clear()}><SquarePen/></button>
-              {!standalone && <><button className="icon" aria-label="独立对话" onClick={() => navigate('/assistant')}><Expand/></button>
-                <button className="icon" aria-label="关闭助手" onClick={() => setPanel(false)}><X/></button></>}
-            </header>
-            <Assistant ref={agent} visible={panel || standalone}/>
-          </div>
+          <AssistantPanel
+            agent={agent}
+            visible={panel || standalone}
+            standalone={standalone}
+            onExpand={() => navigate('/assistant')}
+            onClose={() => setPanel(false)}
+          />
         </div>
       </div>
       <Modal open={!!overlay} title={overlay === 'tasks' ? '我的待办' : overlay === 'password' ? '修改密码' : '账号与外观'} onClose={close} size="sm">

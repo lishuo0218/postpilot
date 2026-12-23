@@ -84,6 +84,8 @@
   gap:6px;
 }
 .tools .summary:hover { background:var(--active) }
+.tools .summary[aria-expanded=true] { background:var(--active) }
+.tools .summary[aria-expanded=true] .summaryChevron { transform:rotate(180deg) }
 
 .detail, .replies {
   width:calc(100% - 2 * clamp(18px, 5cqi, 52px));
@@ -224,7 +226,7 @@
   .body { margin-top:18px; padding-top:20px }
 }
 @container reader (max-width:375px) {
-  .tools .summary span, .rule { display:none }
+  .tools .summary span, .summaryChevron, .rule { display:none }
   .replies button { padding-inline:8px }
 }
 

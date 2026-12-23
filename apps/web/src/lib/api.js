@@ -68,10 +68,11 @@ function tryRefreshToken() {
  * 发起 API 请求
  * @param {string} url - 请求地址
  * @param {RequestInit} [options] - fetch 选项
- * @returns {Promise<Object>} 解析后的 JSON 数据
+ * @param {{raw?: boolean}} [responseOptions] 保留成功响应以读取流
+ * @returns {Promise<Object|Response>} 解析后的数据或原始响应
  * @throws {Error} 带有 message 字段的错误
  */
-export async function api(url, options = {}) {
+export async function api(url, options = {}, responseOptions = {}) {
   const retried = options._retried === true;
   if (options._retried) delete options._retried;
   options.headers = options.headers || {};
@@ -101,7 +102,7 @@ export async function api(url, options = {}) {
       // access token 过期时先用 refresh token 静默续签并重试一次，避免直接跳统一认证
       const isAuthEndpoint = typeof url === 'string' && /^\/api\/auth\/(refresh|check|logout)/.test(url);
       if (!retried && !isAuthEndpoint && await tryRefreshToken()) {
-        return api(url, { ...options, _retried: true });
+        return api(url, { ...options, _retried: true }, responseOptions);
       }
       redirectToSSO();
       // 返回一个永不 resolve 的 Promise，阻止后续逻辑执行
@@ -111,6 +112,7 @@ export async function api(url, options = {}) {
 
   // 成功登录后清除重定向计数
   sessionStorage.removeItem(SSO_REDIRECT_KEY);
+  if (res.ok && responseOptions.raw) return res;
 
   // 尝试解析 JSON
   let data;

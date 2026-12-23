@@ -16,6 +16,7 @@
     "express-rate-limit": "^8.7.1",
     "express-validator": "^7.3.2",
     "helmet": "^8.2.0",
+    "html-to-text": "10.0.1",
     "imapflow": "^1.7.8",
     "jsonwebtoken": "^9.0.2",
     "lunar-javascript": "^1.7.7",

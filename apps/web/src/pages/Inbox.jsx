@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react'
+import { useState, useEffect, useCallback, useId, useLayoutEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   BookOpenText, ChevronDown, ChevronLeft, CirclePlus, Download, FileText, Forward, LoaderCircle,
@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { StarButton } from '../components/MailRow'
 import { InboxList } from './InboxList'
+import { InboxSummary } from './InboxSummary'
 import { SenderAvatar } from '../components/SenderAvatar'
 import { useWorkspace } from '../lib/workspace'
 import { escapeHtml } from '../lib/utils'
@@ -18,6 +19,7 @@ import { FormField, Input } from '../components/FormField';
 import { useToast } from '../lib/useToast';
 import {
   fetchInboxEmail,
+  generateInboxSummary,
   downloadInboxAttachment,
   markEmailRead,
   syncInbox,
@@ -31,6 +33,7 @@ import { ingestEmailAttachment } from '../lib/knowledgeApi';
 import styles from './Inbox.module.css';
 
 const PARSEABLE_ATT_RE = /\.(pdf|docx|xlsx|md|txt|csv|json)$/i;
+const EMPTY_SUMMARY = { open: false, loading: false, data: null, error: '', preview: '', progress: '' };
 
 export default function InboxPage({ starred = false }) {
   const toast = useToast();
@@ -39,6 +42,8 @@ export default function InboxPage({ starred = false }) {
   const [split, layout] = useState(() => localStorage.getItem('pilot-layout') !== 'list')
   const listRef = useRef(null)
   const detailRequest = useRef(0)
+  const summaryRequest = useRef(null)
+  const summaryId = useId()
   const detailId = Number(params.get('id'))
   function openMessage(id) {
     const next = new URLSearchParams(params)
@@ -50,12 +55,52 @@ export default function InboxPage({ starred = false }) {
   const detailOpen = detailId > 0;
   const [requestedId, setRequestedId] = useState(detailId)
   const [detailEmail, setDetailEmail] = useState(undefined)
+  const [summary, setSummary] = useState(EMPTY_SUMMARY)
   // 切换邮件时，避免把上一封的正文和操作短暂挂到新的邮件 ID 上。
   if (!Object.is(requestedId, detailId)) {
     setRequestedId(detailId)
     setDetailEmail(undefined)
+    setSummary(EMPTY_SUMMARY)
   }
   const detailLoading = detailEmail === undefined
+
+  useEffect(() => {
+    const request = summaryRequest
+    return () => {
+      request.current?.abort()
+      request.current = null
+    }
+  }, [detailId])
+
+  async function loadSummary() {
+    if (summaryRequest.current) return
+    const controller = new AbortController()
+    summaryRequest.current = controller
+    setSummary(prev => ({ ...prev, open: true, loading: true, error: '', preview: '', progress: '正在生成摘要…' }))
+
+    try {
+      const data = await generateInboxSummary(detailId, {
+        signal: controller.signal,
+        onUpdate(update) {
+          if (!controller.signal.aborted) setSummary(prev => ({ ...prev, ...update }))
+        },
+      })
+      if (!controller.signal.aborted) {
+        setSummary(prev => ({ ...prev, data, loading: false, preview: '', progress: '' }))
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setSummary(prev => ({ ...prev, loading: false, preview: '', progress: '', error: err.message || '生成摘要失败' }))
+      }
+    } finally {
+      if (summaryRequest.current === controller) summaryRequest.current = null
+    }
+  }
+
+  function toggleSummary() {
+    if (!summary.open && !summary.data && !summary.error && !summary.loading) loadSummary()
+    else setSummary(prev => ({ ...prev, open: !prev.open }))
+  }
 
   /* ---------- 同步 ---------- */
   const [syncing, setSyncing] = useState(false);
@@ -238,14 +283,17 @@ export default function InboxPage({ starred = false }) {
             <button className="icon" aria-label="回复全部" onClick={() => compose(buildReplyDraft(detailEmail, true))}><ReplyAll/></button>
             <button className="icon" aria-label="转发" onClick={() => openForwardModal(detailId)}><Forward/></button>
             <span className={styles.rule}/>
-            <button className={styles.summary} aria-label="AI 摘要" data-tip-detail="提取这封邮件的要点和待办事项。"
-              onClick={() => ask('请读取收件箱邮件 ID ' + detailId + ' 并概括主要内容、截止时间与待办。只做分析。')}>
-              <Sparkles size={16}/><span>AI 摘要</span>
+            <button className={styles.summary} aria-label="AI 摘要" aria-expanded={summary.open}
+              aria-controls={summaryId} data-tip-detail="查看这封邮件的主要内容和明确的行动要求。"
+              onClick={toggleSummary}>
+              <Sparkles size={16}/><span>AI 摘要</span><ChevronDown className={styles.summaryChevron} size={13}/>
             </button>
           </>}
         </div>
         {detailLoading ? <div className={styles.detailLoading}><Spinner/></div> : detailEmail ? <>
-          <EmailDetail email={detailEmail}/>
+          <EmailDetail email={detailEmail} summary={
+            <InboxSummary id={summaryId} state={summary} onRetry={loadSummary}/>
+          }/>
           <footer className={styles.replies}>
             <button onClick={() => compose(reply)}><Reply size={16}/>回复</button>
             <button onClick={() => compose(buildReplyDraft(detailEmail, true))}><ReplyAll size={16}/>回复全部</button>
@@ -455,7 +503,7 @@ function ListDivider({ listRef }) {
   />
 }
 
-function EmailDetail({ email }) {
+function EmailDetail({ email, summary }) {
   const toast = useToast();
   const [downloadingIndex, setDownloadingIndex] = useState(-1);
   const [ingestingIndex, setIngestingIndex] = useState(-1);
@@ -560,6 +608,7 @@ function EmailDetail({ email }) {
         </div>
       )}
 
+      {summary}
       <div className={styles.body}>
         {email.body_html ? (
           <HtmlPreview html={email.body_html} openWebLinks fitToWidth mailReader minHeight={1} title="邮件正文"/>

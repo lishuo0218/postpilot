@@ -6,6 +6,7 @@
  */
 
 import { api } from './api';
+import { readSse } from '../../../shared/sse.mjs';
 
 /* ---------- 邮件列表 ---------- */
 
@@ -51,6 +52,48 @@ export async function fetchInboxEmails(opts = {}) {
 export async function fetchInboxEmail(id) {
   const data = await api(`/api/inbox/emails/${id}`);
   return data.email;
+}
+
+export async function generateInboxSummary(id, { signal, onUpdate } = {}) {
+  const response = await api(`/api/ai/inbox-summary/${id}`, {
+    method: 'POST',
+    headers: { Accept: 'text/event-stream' },
+    signal,
+  }, { raw: true });
+
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const { summary } = await response.json();
+    if (summary) return summary;
+  }
+  if (!contentType.includes('text/event-stream') || !response.body) {
+    throw new Error('无法读取摘要响应，请重试');
+  }
+
+  let summary;
+  for await (const frame of readSse(response.body)) {
+    signal?.throwIfAborted();
+    const data = JSON.parse(frame.data);
+    switch (frame.event) {
+      case 'progress':
+        if (typeof data.message === 'string') onUpdate?.({ progress: data.message });
+        break;
+      case 'overview':
+        if (typeof data.text === 'string') onUpdate?.({ preview: data.text });
+        break;
+      case 'final':
+        summary = data.summary;
+        break;
+      case 'done':
+        if (summary) return summary;
+        throw new Error('AI 摘要未返回完整结果，请重试');
+      case 'error':
+        throw new Error(data.error || '生成摘要失败');
+      default:
+        break;
+    }
+  }
+  throw new Error('AI 摘要生成中断，请重试');
 }
 
 /**

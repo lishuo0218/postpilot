@@ -1,0 +1,224 @@
+.markdown {
+  min-inline-size: 0;
+  line-height: 1.76;
+  overflow-wrap: anywhere;
+}
+
+.markdown > :first-child { margin-block-start: 0; }
+.markdown > :last-child { margin-block-end: 0; }
+
+.markdown p {
+  margin-block: 0 .88em;
+}
+
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.12em .42em;
+  color: var(--text);
+  font-weight: 680;
+  line-height: 1.36;
+  letter-spacing: -.012em;
+}
+
+.markdown h1 { font-size: 1.42em; }
+.markdown h2 { font-size: 1.27em; }
+.markdown h3 { font-size: 1.14em; }
+.markdown :is(h4, h5, h6) { font-size: 1em; }
+.markdown :is(h5, h6) { color: var(--muted); }
+
+.markdown strong {
+  font-weight: 680;
+}
+
+.markdown :is(ul, ol) {
+  margin-block: .42em .91em;
+  padding-inline-start: 1.52em;
+}
+
+.markdown ul { list-style: disc outside; }
+.markdown ul ul { list-style-type: circle; }
+.markdown ol { list-style: decimal outside; }
+
+.markdown li + li { margin-block-start: .24em; }
+
+.markdown li::marker {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.markdown li > :is(ul, ol) {
+  margin-block: .28em 0;
+}
+
+.markdown li > p { margin-block-end: .4em; }
+
+.markdown li > :last-child { margin-block-end: 0; }
+
+.markdown :global(.task-list-item) {
+  list-style: none;
+}
+
+.markdown :global(.task-list-item) > input[type='checkbox'] {
+  margin-inline: -1.1em .36em;
+  vertical-align: -.07em;
+}
+
+.markdown blockquote {
+  margin-block: .84em;
+  margin-inline: 0;
+  padding: .54em .9em;
+  border-inline-start: 2px solid var(--border-strong);
+  border-start-end-radius: var(--radius-sm);
+  border-end-end-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--soft) 76%, var(--paper));
+  color: var(--muted);
+}
+
+.markdown blockquote > :first-child { margin-block-start: 0; }
+.markdown blockquote > :last-child { margin-block-end: 0; }
+
+.markdown a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .2em;
+}
+
+.markdown a:hover { text-decoration-thickness: 2px; }
+
+.markdown hr {
+  margin-block: 1.15em;
+  border: 0;
+  border-block-start: 1px solid var(--line);
+}
+
+.markdown img {
+  max-inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--radius-sm);
+}
+
+.markdown code { font-family: var(--font-mono); }
+
+.markdown :not(pre) > code {
+  padding: .1em .36em;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--soft);
+  font-size: .87em;
+}
+
+.tableViewport,
+.codeBlock {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  margin-block: .9em;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+}
+
+.tableViewport,
+.codeBlockPre {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.tableViewport table {
+  inline-size: 100%;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: .94em;
+  line-height: 1.54;
+}
+
+.tableViewport :is(th, td) {
+  min-inline-size: 6em;
+  padding: .55em .8em;
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+
+.tableViewport th {
+  background: var(--soft);
+  color: var(--text);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.tableViewport tbody tr:last-child td { border-block-end: 0; }
+
+.tableViewport tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--soft) 50%, var(--paper));
+}
+
+.codeBlockBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-block-size: 34px;
+  padding: 3px 9px 3px 12px;
+  border-block-end: 1px solid var(--line);
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+  background: var(--soft);
+}
+
+.codeBlockLang {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.codeBlockCopy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-block-size: 27px;
+  padding-inline: 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.codeBlockCopy:hover {
+  border-color: var(--line);
+  background: var(--paper);
+  color: var(--blue);
+}
+
+.codeBlockPre {
+  margin: 0;
+  padding: 10px 12px;
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+  tab-size: 4;
+  white-space: pre;
+}
+
+.codeBlockPre code {
+  display: block;
+  inline-size: max-content;
+  font-size: .88em;
+  line-height: 1.6;
+  white-space: inherit;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.markdown :is(a, .tableViewport, .codeBlockPre, .codeBlockCopy):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.markdown .codeBlockPre:focus-visible { outline-offset: -2px; }

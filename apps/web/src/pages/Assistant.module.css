@@ -64,11 +64,9 @@
 }
 
 .agentText {
-  font-size: var(--fs-base);
-  line-height: 1.7;
+  margin: 5px 0 14px;
+  font-size: var(--fs-md);
   color: var(--text);
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 /* ---------- 工具调用 ---------- */
@@ -545,7 +543,6 @@
 .userBubble { background:var(--tint); box-shadow:none; color:var(--ink); border-radius:16px 16px 4px; font-size:14px }
 .agentAvatar { background:var(--tint); color:var(--blue); box-shadow:none }
 .agentBody { min-width:0; overflow-wrap:anywhere }
-.agentText { margin:5px 0 14px; font-size:15px; line-height:1.8 }
 .composer { flex:none; margin:12px auto 22px; width:min(calc(100% - 32px),760px); border:1px solid var(--line); border-radius:16px; padding:12px; background:var(--paper); box-shadow:0 4px 20px #132c5110 }
 .composer:focus-within { border-color:var(--blue) }
 .composer .input { border:0; background:transparent; padding:4px; box-shadow:none; outline:none }

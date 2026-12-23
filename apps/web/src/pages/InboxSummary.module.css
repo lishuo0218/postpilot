@@ -1,0 +1,241 @@
+.card {
+  --summary-padding: clamp(16px, 4cqi, 29px);
+  margin-block-start: 24px;
+  padding-inline: var(--summary-padding);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+  margin-block-start: 10px;
+  padding: 0;
+}
+
+.header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+}
+
+.header h2 svg {
+  flex: none;
+  color: var(--blue);
+}
+
+.refresh {
+  min-height: 32px;
+  margin-inline-end: -7px;
+  padding-inline: 7px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.refresh:hover:not(:disabled) { color: var(--blue); }
+
+.refresh > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lead {
+  padding-block: 10px 22px;
+}
+
+.overview {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(17px, 3.25cqi, 21px);
+  font-weight: 560;
+  line-height: 1.64;
+  overflow-wrap: anywhere;
+}
+
+.coverage {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.groups {
+  border-block-start: 1px solid var(--line);
+  padding-block-end: 4px;
+}
+
+.group {
+  display: grid;
+  grid-template-columns: minmax(104px, 24%) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding-block: 13px;
+}
+
+.group + .group { border-block-start: 1px solid var(--line); }
+
+.group h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 660;
+  line-height: 24px;
+}
+
+.group h3 svg {
+  flex: none;
+  color: var(--blue);
+}
+
+.items {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item + .item {
+  margin-block-start: 9px;
+  padding-block-start: 9px;
+  border-block-start: 1px solid var(--line);
+}
+
+.itemText {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 7px;
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-base);
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+
+.deadline {
+  max-width: 100%;
+  padding-inline: 6px;
+  border-radius: 4px;
+  background: var(--warning-light);
+  color: var(--warning);
+  font-size: var(--fs-sm);
+  font-weight: 660;
+}
+
+.source {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.source > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  min-height: 32px;
+  padding-block: 4px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.source > summary::-webkit-details-marker { display: none; }
+
+.source > summary > svg {
+  margin-block-start: 3px;
+  transform: rotate(-90deg);
+}
+
+.source[open] > summary > svg { transform: none; }
+
+.source > summary:hover,
+.source > summary:hover .itemText { color: var(--blue); }
+
+.source > summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.source blockquote {
+  margin: 3px 0 0;
+  padding: 6px 10px;
+  border-inline-start: 2px solid var(--border-strong);
+  color: var(--muted);
+  background: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.loading { padding-block: 10px 22px; }
+.streaming { padding-block-start: 4px; }
+
+.status,
+.error p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+.status { color: var(--muted); }
+
+.status > span {
+  display: flex;
+  flex: none;
+}
+
+.placeholder {
+  display: grid;
+  gap: 9px;
+  margin-block-start: 14px;
+}
+
+.placeholder span {
+  width: min(88%, 35rem);
+  height: 10px;
+  border-radius: var(--radius-full);
+  background: var(--soft);
+}
+
+.placeholder span + span { width: min(58%, 23rem); }
+
+.error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-block: 6px 14px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-light);
+  color: var(--danger);
+}
+
+.error svg { flex: none; }
+
+@container reader (max-width:520px) {
+  .card { margin-block-start: 18px; }
+  .lead { padding-block: 9px 16px; }
+  .group {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding-block: 9px;
+  }
+  .items { padding-inline-start: 22px; }
+}

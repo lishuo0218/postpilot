@@ -4,7 +4,7 @@
  * 通过流式事件展示 Agent 的工具调用、操作确认和提问。
  */
 
-import { useState, useRef, useEffect, useCallback, useImperativeHandle } from 'react';
+import { lazy, Suspense, useState, useRef, useEffect, useCallback, useImperativeHandle } from 'react';
 import { useWorkspace, displayName } from '../lib/workspace'
 import { useAuth } from '../lib/useAuth'
 import { escapeHtml } from '../lib/utils'
@@ -17,6 +17,7 @@ import { AskUserCard, ConfirmationCard, ToolSteps } from './AssistantActivity';
 import styles from './Assistant.module.css';
 
 const EXAMPLES = ['生成今日邮件简报', '查看未读邮件', '整理需要回复的邮件', '列出我的提醒'];
+const MarkdownContent = lazy(() => import('../components/MarkdownContent'));
 
 export default function AssistantPage({ ref, visible }) {
   const { compose, refreshMail } = useWorkspace()
@@ -277,7 +278,11 @@ export default function AssistantPage({ ref, visible }) {
                       </div>
                     )}
 
-                    {showContent && <div className={styles.agentText}>{msg.content}</div>}
+                    {showContent && (
+                      <Suspense fallback={null}>
+                        <MarkdownContent className={styles.agentText} content={msg.content} allowImages={false} skipHtml />
+                      </Suspense>
+                    )}
 
                     {!msg.pending && showContent && !confirmationVisible && <button className="action tinted" onClick={() => compose({
                       ...msg.reply,

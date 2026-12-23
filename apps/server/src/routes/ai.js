@@ -10,6 +10,8 @@ const { assertPublicHttpUrl } = require('../utils/netGuard');
 const { retrieveKnowledgeContext } = require('../services/knowledgeRetrieval');
 const { learnFromConversation, enqueueConversationLearning } = require('../services/knowledgeLearner');
 const { runAgentLoop } = require('../services/agentEngine');
+const { readAgentCompletion } = require('../services/agentCompletion');
+const { prepareInboxSummary, summaryMessages, readOverviewPreview, parseInboxSummary } = require('../services/inboxSummary');
 
 const router = express.Router();
 
@@ -1067,6 +1069,141 @@ BCC:
   }
 });
 
+// 单封收件箱邮件摘要，不加入对话和知识库。
+router.post('/inbox-summary/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!/^\d+$/.test(req.params.id) || !Number.isSafeInteger(id) || id < 1) {
+    return res.status(400).json({ error: '邮件 ID 无效' });
+  }
+
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  res.once('close', abort);
+  res.set('Cache-Control', 'no-store');
+  res.vary('Accept');
+  const streaming = req.get('Accept')?.includes('text/event-stream') ?? false;
+  let heartbeat;
+  let timeout;
+
+  function send(event, data) {
+    if (!res.destroyed && !res.writableEnded) {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    }
+  }
+
+  function fail(status, error) {
+    if (res.destroyed || res.writableEnded) return;
+    if (!res.headersSent) return res.status(status).json({ error });
+    send('error', { error });
+    res.end();
+  }
+
+  try {
+    const [emails] = await pool.query(
+      `SELECT e.subject, e.body_text, e.body_html, s.username AS account_email
+         FROM inbox_emails e
+         LEFT JOIN smtp_configs s ON s.id = e.smtp_config_id AND s.user_id = e.user_id
+        WHERE e.id = ? AND e.user_id = ?`,
+      [id, req.user.id]
+    );
+    if (!emails.length) return res.status(404).json({ error: '邮件不存在' });
+
+    const input = prepareInboxSummary(emails[0]);
+    if (!input.data.subject && !input.data.body) {
+      return res.status(422).json({ error: '这封邮件没有可供摘要的主题或正文' });
+    }
+
+    const [configs] = await pool.query(
+      'SELECT api_key_encrypted, encryption_iv, api_base_url, model FROM ai_configs WHERE user_id = ?',
+      [req.user.id]
+    );
+    const config = configs[0];
+    if (!config) return res.status(400).json({ error: '请先在设置中配置 AI 服务' });
+
+    const baseUrl = (config.api_base_url || 'https://api.deepseek.com').trim().replace(/\/+$/, '');
+    try {
+      await assertAiBaseUrl(baseUrl);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+
+    if (controller.signal.aborted) return;
+    if (streaming) {
+      res.set({
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store, no-transform',
+        'X-Accel-Buffering': 'no',
+      });
+      send('progress', { message: '正在分析邮件…' });
+      heartbeat = setInterval(() => {
+        if (!res.destroyed && !res.writableEnded) res.write(': heartbeat\n\n');
+      }, 15000);
+    }
+
+    timeout = AbortSignal.timeout(45000);
+    const signal = AbortSignal.any([controller.signal, timeout]);
+    const response = await fetch(baseUrl + '/v1/chat/completions', {
+      method: 'POST',
+      redirect: 'error',
+      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + decrypt(config.api_key_encrypted, config.encryption_iv),
+      },
+      body: JSON.stringify({
+        model: config.model || 'deepseek-v4-flash',
+        messages: summaryMessages(input),
+        temperature: 0.2,
+        max_tokens: 3600,
+        stream: streaming,
+      }),
+    });
+
+    if (!response.ok) {
+      await response.body?.cancel();
+      return fail(502, 'AI 服务暂时无法生成摘要，请重试');
+    }
+
+    let received = '';
+    let previewText = '';
+    let previewComplete = false;
+    const message = await readAgentCompletion(response, streaming ? (delta) => {
+      if (previewComplete) return;
+      received += delta;
+      const preview = readOverviewPreview(received);
+      if (!preview) return;
+      if (preview.text !== previewText) {
+        previewText = preview.text;
+        send('overview', { text: previewText });
+      }
+      if (preview.complete) {
+        previewComplete = true;
+        send('progress', { message: '正在整理关键信息与原文依据…' });
+      }
+    } : undefined);
+    let summary;
+    try {
+      summary = parseInboxSummary(message?.content, input);
+    } catch {
+      return fail(502, 'AI 摘要格式不完整，请重新生成');
+    }
+    if (!streaming) return res.json({ summary });
+    send('final', { summary });
+    send('done', {});
+    res.end();
+  } catch (err) {
+    if (controller.signal.aborted) return;
+    if (timeout?.aborted || err.name === 'TimeoutError') {
+      return fail(504, 'AI 摘要生成超时，请重试');
+    }
+    console.error('生成收件箱摘要失败:', err.name);
+    return fail(502, 'AI 摘要生成失败，请重试');
+  } finally {
+    clearInterval(heartbeat);
+    res.off('close', abort);
+  }
+});
+
 // ====== Agent 工具调用对话（网页端） ======
 // 复用 agentEngine 的 ReAct 循环，把工具执行过程通过 SSE 实时推给前端
 // 事件：response_start / delta / progress / tool_start / tool_result / final / done / error
@@ -1140,6 +1277,7 @@ router.post('/agent', async (req, res) => {
 
     const result = await runAgentLoop(req.user.id, lastUserMessage.content, {
       signal: controller.signal,
+      webMarkdown: true,
       onResponseStart: async function () { send('response_start', {}); },
       onDelta: async function (content) { send('delta', { content }); },
       conversationHistory: history,
