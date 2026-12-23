@@ -1,3 +1,5 @@
+import qqMailLogo from '../assets/qq-mail.svg';
+
 /**
  * 常用邮箱服务商彩色品牌图标（纯离线 SVG，零外部依赖）
  *
@@ -47,27 +49,14 @@ const BRAND_SVGS = {
     </svg>
   ),
 
-  // QQ 邮箱（经典蓝渐变信封 + 暖金封口点缀）
+  // QQ 邮箱（腾讯官方 Logo SVG）
   qq: (
-    <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true">
-      <defs>
-        <linearGradient id="pp-qq-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#20C4FF" />
-          <stop offset="100%" stopColor="#1282D8" />
-        </linearGradient>
-      </defs>
-      <rect x="1.5" y="4" width="21" height="16" rx="3.2" fill="url(#pp-qq-grad)" />
-      <path
-        d="M3.2 6.2 11.1 12.2a1.5 1.5 0 0 0 1.8 0l7.9-6"
-        fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle cx="12" cy="14.6" r="2.1" fill="#FEBF1B" />
-      <path d="M12 13.7a.9.9 0 0 1 .9.9" fill="none" stroke="#FFFFFF" strokeWidth="0.7" strokeLinecap="round" />
-    </svg>
+    <img
+      src={qqMailLogo}
+      alt=""
+      style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+      draggable={false}
+    />
   ),
 
   // 腾讯企业邮（深海蓝商务信封 + 双层折翼）
