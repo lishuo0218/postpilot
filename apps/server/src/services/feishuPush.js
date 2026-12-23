@@ -4,35 +4,37 @@ const { pool } = require('../config/database');
 const { decrypt } = require('../utils/encryption');
 const { isUserAllowed } = require('./userAccess');
 
-const WEBHOOK_PATTERN = /^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9_-]{1,128}$/;
-const SEND_INTERVAL_MS = 650;
-const webhookQueues = new Map();
+const TENANT_TOKEN_URL = 'https://accounts.feishu.cn/oauth/v3/token';
+const MESSAGE_URL = 'https://open.feishu.cn/open-apis/im/v1/messages';
+const SEND_INTERVAL_MS = 250;
+const sendQueues = new Map();
+const tokenCache = new Map();
 const receivedAtFormatter = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
 });
 
-function isFeishuWebhookUrl(webhook) {
-  return typeof webhook === 'string' && WEBHOOK_PATTERN.test(webhook) && !/\s/.test(webhook);
+function getFeishuReceiveIdType(receiveId) {
+  if (/^ou_[a-zA-Z0-9_-]{1,125}$/.test(receiveId)) return 'open_id';
+  if (/^oc_[a-zA-Z0-9_-]{1,125}$/.test(receiveId)) return 'chat_id';
+  return null;
 }
 
 async function getFeishuPushConfig(userId) {
   const [rows] = await pool.query(
-    'SELECT feishu_push_enabled, feishu_webhook_encrypted FROM inbox_settings WHERE user_id = ?',
+    `SELECT feishu_push_enabled, feishu_app_id, feishu_app_secret_encrypted, feishu_receive_id
+     FROM inbox_settings WHERE user_id = ?`,
     [userId]
   );
   return rows[0];
 }
 
-function readWebhook(config) {
-  if (!config?.feishu_webhook_encrypted) throw new Error('请先保存飞书 Webhook 地址');
+function getAppSecret(encrypted) {
   try {
-    const webhook = decrypt(config.feishu_webhook_encrypted, 'gcm');
-    if (isFeishuWebhookUrl(webhook)) return webhook;
+    return decrypt(encrypted, 'gcm');
   } catch {
-    // 不把凭据或底层解密错误写入日志。
+    throw new Error('无法读取飞书 App Secret，请重新保存');
   }
-  throw new Error('无法读取飞书 Webhook 地址，请重新保存');
 }
 
 function buildFeishuCard(email) {
@@ -73,82 +75,117 @@ function buildFeishuCard(email) {
   });
 
   return {
-    msg_type: 'interactive',
-    card: {
-      schema: '2.0',
-      header: {
-        template: 'blue',
-        title: { tag: 'plain_text', content: isTest ? '邮局测试推送' : '收到新邮件' }
-      },
-      body: { elements }
-    }
+    schema: '2.0',
+    header: {
+      template: 'blue',
+      title: { tag: 'plain_text', content: isTest ? '邮局测试推送' : '收到新邮件' }
+    },
+    body: { elements }
   };
 }
 
-async function postCard(webhook, card) {
+async function postFeishu(url, payload, token) {
+  const headers = { 'Content-Type': 'application/json; charset=utf-8' };
+  if (token) headers.Authorization = 'Bearer ' + token;
   let response;
   try {
-    response = await fetch(webhook, {
+    response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json; charset=utf-8' },
-      body: JSON.stringify(card),
+      headers,
+      body: JSON.stringify(payload),
       redirect: 'error',
       signal: AbortSignal.timeout(10_000)
     });
   } catch {
-    throw new Error('无法连接飞书 Webhook，请检查服务端网络与 Webhook 地址');
+    throw new Error('无法连接飞书开放平台，请检查服务端网络');
   }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
-    throw new Error(`飞书 Webhook 返回 HTTP ${response.status}`);
+  const result = await response.json().catch(() => null);
+  if (Number.isInteger(result?.code) && (response.ok || result.code !== 0)) return result;
+  throw new Error(`飞书开放平台返回异常响应（HTTP ${response.status}）`);
+}
+
+async function getTenantToken(userId, config) {
+  const { feishu_app_id: appId, feishu_app_secret_encrypted: encrypted } = config;
+  const cached = tokenCache.get(userId);
+  if (cached?.appId === appId && cached.encrypted === encrypted && cached.expiresAt > Date.now()) {
+    return cached.token;
   }
 
-  const result = await response.json().catch(() => null);
-  const code = result?.code ?? result?.StatusCode;
-  if (code !== 0) {
-    const detail = Number.isInteger(code) ? `（错误码 ${code}）` : '';
-    throw new Error(`飞书未接收推送${detail}，请检查机器人安全设置和 Webhook 地址`);
+  const result = await postFeishu(TENANT_TOKEN_URL, {
+    grant_type: 'client_credentials',
+    client_id: appId,
+    client_secret: getAppSecret(encrypted)
+  });
+  if (result.code !== 0 || typeof result.access_token !== 'string' || !result.access_token) {
+    throw new Error(`获取飞书应用凭证失败（错误码 ${result.code}），请检查 App ID、App Secret 和应用状态`);
+  }
+  const expiresAt = Date.now() + Math.max(0, (result.expires_in - 60) * 1000);
+  tokenCache.set(userId, { appId, encrypted, expiresAt, token: result.access_token });
+  return result.access_token;
+}
+
+async function postCard(userId, config, card, receiveIdType) {
+  const url = MESSAGE_URL + '?receive_id_type=' + receiveIdType;
+  const payload = {
+    receive_id: config.feishu_receive_id,
+    msg_type: 'interactive',
+    content: JSON.stringify(card)
+  };
+  const token = await getTenantToken(userId, config);
+  let result = await postFeishu(url, payload, token);
+  if (result.code === 99991663) {
+    if (tokenCache.get(userId)?.token === token) tokenCache.delete(userId);
+    result = await postFeishu(url, payload, await getTenantToken(userId, config));
+  }
+  if (result.code !== 0) {
+    throw new Error(`飞书推送失败（错误码 ${result.code}），请检查应用发消息权限和接收目标`);
   }
 }
 
-function sendCard(webhook, card) {
-  // 同一 Webhook 的批量通知和测试共享发送间隔。
-  const previous = webhookQueues.get(webhook) || Promise.resolve();
-  const sending = previous.then(() => postCard(webhook, card));
+function sendCard(userId, config, card) {
+  const receiveIdType = getFeishuReceiveIdType(config?.feishu_receive_id);
+  if (!config?.feishu_app_id || !config.feishu_app_secret_encrypted || !receiveIdType) {
+    throw new Error('请先保存飞书 App ID、App Secret 和接收目标');
+  }
+  // 发给同一接收目标的通知和测试共享发送间隔。
+  const key = config.feishu_receive_id;
+  const previous = sendQueues.get(key) || Promise.resolve();
+  const sending = previous.then(() => postCard(userId, config, card, receiveIdType));
   const cooldown = sending.catch(() => {}).then(() => delay(SEND_INTERVAL_MS));
-  webhookQueues.set(webhook, cooldown);
+  sendQueues.set(key, cooldown);
   cooldown.then(() => {
-    if (webhookQueues.get(webhook) === cooldown) webhookQueues.delete(webhook);
+    if (sendQueues.get(key) === cooldown) sendQueues.delete(key);
   });
   return sending;
 }
 
 async function handleNewEmailsFeishuPush(userId, emailIds) {
   const config = await getFeishuPushConfig(userId);
-  if (!config?.feishu_push_enabled || !await isUserAllowed(userId)) return;
-  const webhook = readWebhook(config);
+  if (!config?.feishu_push_enabled || !config.feishu_app_secret_encrypted ||
+      !config.feishu_app_id || !getFeishuReceiveIdType(config.feishu_receive_id) ||
+      !await isUserAllowed(userId)) return;
 
   for (const emailId of emailIds) {
-    // 批量推送期间允许停用或更换 Webhook。
+    // 批量推送期间允许停用或更换配置。
     const [rows] = await pool.query(
       `SELECT e.id, e.subject, e.from_email, e.from_name, e.received_at
        FROM inbox_emails e JOIN inbox_settings s ON s.user_id = e.user_id
        WHERE e.user_id = ? AND e.id = ? AND s.feishu_push_enabled = 1
-         AND s.feishu_webhook_encrypted = ?`,
-      [userId, emailId, config.feishu_webhook_encrypted]
+         AND s.feishu_app_id = ? AND s.feishu_app_secret_encrypted = ? AND s.feishu_receive_id = ?`,
+      [userId, emailId, config.feishu_app_id, config.feishu_app_secret_encrypted, config.feishu_receive_id]
     );
     if (!rows.length) continue;
     try {
-      await sendCard(webhook, buildFeishuCard(rows[0]));
+      await sendCard(userId, config, buildFeishuCard(rows[0]));
     } catch (err) {
       console.error('飞书新邮件推送失败 (emailId=' + emailId + '):', err.message);
     }
   }
 }
 
-async function sendFeishuTestPush(config) {
+async function sendFeishuTestPush(userId, config) {
   try {
-    await sendCard(readWebhook(config), buildFeishuCard({
+    await sendCard(userId, config, buildFeishuCard({
       subject: '这是一封模拟的新邮件',
       from_name: '个人邮局',
       received_at: new Date()
@@ -161,7 +198,7 @@ async function sendFeishuTestPush(config) {
 
 module.exports = {
   getFeishuPushConfig,
+  getFeishuReceiveIdType,
   handleNewEmailsFeishuPush,
-  isFeishuWebhookUrl,
   sendFeishuTestPush
 };

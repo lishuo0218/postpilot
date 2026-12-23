@@ -4,7 +4,7 @@ const { pool } = require('../config/database');
 const { encrypt, decrypt } = require('../utils/encryption');
 const { authMiddleware } = require('../middleware/auth');
 const { getWecomPushSettings, sendTestPush, WECOM_MESSAGE_MODES } = require('../services/wecomPush');
-const { getFeishuPushConfig, isFeishuWebhookUrl, sendFeishuTestPush } = require('../services/feishuPush');
+const { getFeishuPushConfig, getFeishuReceiveIdType, sendFeishuTestPush } = require('../services/feishuPush');
 const { startIdleForUser, stopIdleForAccount } = require('../services/inboxIdle');
 const { createSmtpTransport } = require('../utils/smtpTransport');
 const { assertPublicImapHost, assertPublicSmtpHost } = require('../utils/netGuard');
@@ -566,13 +566,21 @@ router.post('/wecom-push/test', async (req, res) => {
   }
 });
 
+function feishuSettingsResponse(config) {
+  const appId = config?.feishu_app_id || '';
+  const receiveId = config?.feishu_receive_id || '';
+  const hasSecret = Boolean(config?.feishu_app_secret_encrypted);
+  return {
+    enabled: Boolean(config?.feishu_push_enabled && appId && receiveId && hasSecret),
+    app_id: appId,
+    receive_id: receiveId,
+    has_secret: hasSecret
+  };
+}
+
 router.get('/feishu-push/settings', async (req, res) => {
   try {
-    const config = await getFeishuPushConfig(req.user.id);
-    res.json({
-      enabled: Boolean(config?.feishu_push_enabled),
-      has_webhook: Boolean(config?.feishu_webhook_encrypted)
-    });
+    res.json(feishuSettingsResponse(await getFeishuPushConfig(req.user.id)));
   } catch (err) {
     console.error('获取飞书推送配置失败:', err.code);
     res.status(500).json({ error: '获取飞书推送配置失败' });
@@ -580,32 +588,47 @@ router.get('/feishu-push/settings', async (req, res) => {
 });
 
 router.post('/feishu-push/settings', async (req, res) => {
-  const { enabled, webhook_url = '' } = req.body || {};
-  if (typeof enabled !== 'boolean' || typeof webhook_url !== 'string') {
+  const { enabled, app_id, app_secret = '', receive_id } = req.body || {};
+  if (typeof enabled !== 'boolean' || [app_id, app_secret, receive_id].some(value => typeof value !== 'string')) {
     return res.status(400).json({ error: '无效的飞书推送配置' });
   }
-  const webhook = webhook_url.trim();
-  if (webhook && !isFeishuWebhookUrl(webhook)) {
-    return res.status(400).json({ error: '请输入飞书群自定义机器人的 HTTPS Webhook 地址' });
+  const appId = app_id.trim();
+  const appSecret = app_secret.trim();
+  const receiveId = receive_id.trim();
+  if (appId && !/^cli_[a-zA-Z0-9_-]{1,124}$/.test(appId)) {
+    return res.status(400).json({ error: '请输入以 cli_ 开头的飞书 App ID' });
+  }
+  if (receiveId && !getFeishuReceiveIdType(receiveId)) {
+    return res.status(400).json({ error: '接收目标须为用户 Open ID（ou_）或群聊 Chat ID（oc_）' });
+  }
+  if (appSecret && (!appId || appSecret.length > 1024)) {
+    return res.status(400).json({ error: '请填写有效的飞书 App ID 和 App Secret' });
+  }
+  if (enabled && (!appId || !receiveId)) {
+    return res.status(400).json({ error: '开启飞书推送前请填写 App ID 和接收目标' });
   }
 
   try {
-    if (enabled && !webhook) {
+    if (enabled && !appSecret) {
       const config = await getFeishuPushConfig(req.user.id);
-      if (!config?.feishu_webhook_encrypted) {
-        return res.status(400).json({ error: '开启飞书推送前请填写 Webhook 地址' });
+      if (config?.feishu_app_id !== appId || !config.feishu_app_secret_encrypted) {
+        return res.status(400).json({ error: '请填写当前飞书应用的 App Secret' });
       }
     }
 
-    const encrypted = webhook ? encrypt(webhook).encrypted : null;
+    const encrypted = appSecret ? encrypt(appSecret).encrypted : null;
     await pool.query(
-      `INSERT INTO inbox_settings (user_id, feishu_push_enabled, feishu_webhook_encrypted)
-       VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE feishu_push_enabled = VALUES(feishu_push_enabled),
-         feishu_webhook_encrypted = COALESCE(VALUES(feishu_webhook_encrypted), feishu_webhook_encrypted)`,
-      [req.user.id, enabled ? 1 : 0, encrypted]
+      `INSERT INTO inbox_settings (user_id, feishu_push_enabled, feishu_app_id, feishu_app_secret_encrypted, feishu_receive_id)
+       VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         feishu_app_secret_encrypted = COALESCE(VALUES(feishu_app_secret_encrypted),
+           IF(feishu_app_id = VALUES(feishu_app_id), feishu_app_secret_encrypted, NULL)),
+         feishu_app_id = VALUES(feishu_app_id),
+         feishu_receive_id = VALUES(feishu_receive_id),
+         feishu_push_enabled = VALUES(feishu_push_enabled) AND feishu_app_secret_encrypted IS NOT NULL`,
+      [req.user.id, enabled ? 1 : 0, appId || null, encrypted, receiveId || null]
     );
-    res.json({ message: '飞书推送配置已保存' });
+    res.json(feishuSettingsResponse(await getFeishuPushConfig(req.user.id)));
   } catch (err) {
     console.error('保存飞书推送配置失败:', err.code);
     res.status(500).json({ error: '保存飞书推送配置失败' });
@@ -615,9 +638,9 @@ router.post('/feishu-push/settings', async (req, res) => {
 router.post('/feishu-push/test', async (req, res) => {
   try {
     const config = await getFeishuPushConfig(req.user.id);
-    const result = await sendFeishuTestPush(config);
+    const result = await sendFeishuTestPush(req.user.id, config);
     if (!result.success) return res.status(400).json({ error: result.error });
-    res.json({ message: '测试卡片已发送，请查看飞书群' });
+    res.json({ message: '测试卡片已发送，请查看飞书会话' });
   } catch (err) {
     console.error('发送飞书测试推送失败:', err.code);
     res.status(500).json({ error: '发送飞书测试推送失败' });

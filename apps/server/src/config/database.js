@@ -540,7 +540,9 @@ async function initDatabase() {
       { name: 'wecom_to_user', def: 'VARCHAR(255) DEFAULT NULL' },
       { name: 'wecom_message_mode', def: "ENUM('personal', 'enterprise') NOT NULL DEFAULT 'personal'" },
       { name: 'feishu_push_enabled', def: 'TINYINT(1) NOT NULL DEFAULT 0' },
-      { name: 'feishu_webhook_encrypted', def: 'TEXT DEFAULT NULL' }
+      { name: 'feishu_app_id', def: 'VARCHAR(128) DEFAULT NULL' },
+      { name: 'feishu_app_secret_encrypted', def: 'TEXT DEFAULT NULL' },
+      { name: 'feishu_receive_id', def: 'VARCHAR(128) DEFAULT NULL' }
     ];
     const [inboxSettingsCols3] = await connection.query(`SHOW COLUMNS FROM inbox_settings`);
     const inboxSettingsColNames3 = inboxSettingsCols3.map(function (c) { return c.Field; });

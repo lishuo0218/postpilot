@@ -84,10 +84,13 @@ export default function SettingsPage() {
   const [wecomTesting, setWecomTesting] = useState(false);
 
   const [feishuSettings, setFeishuSettings] = useState(null);
-  const [feishuWebhook, setFeishuWebhook] = useState('');
+  const [feishuForm, setFeishuForm] = useState({ enabled: false, app_id: '', receive_id: '', app_secret: '' });
   const [feishuLoading, setFeishuLoading] = useState(true);
   const [feishuSaving, setFeishuSaving] = useState(false);
   const [feishuTesting, setFeishuTesting] = useState(false);
+  const canTestFeishu = !!feishuSettings?.has_secret && !!feishuSettings.app_id && !!feishuSettings.receive_id &&
+    feishuForm.app_id.trim() === feishuSettings.app_id &&
+    feishuForm.receive_id.trim() === feishuSettings.receive_id && !feishuForm.app_secret.trim();
 
   /* ---------- 加载 SMTP 配置 ---------- */
   const loadConfigs = useCallback(async () => {
@@ -139,7 +142,9 @@ export default function SettingsPage() {
   const loadFeishuSettings = useCallback(async () => {
     setFeishuLoading(true);
     try {
-      setFeishuSettings(await fetchFeishuPushSettings());
+      const settings = await fetchFeishuPushSettings();
+      setFeishuSettings(settings);
+      setFeishuForm({ ...settings, app_secret: '' });
     } catch (err) {
       toast.error(err.message || '加载飞书推送配置失败');
     } finally {
@@ -320,10 +325,10 @@ export default function SettingsPage() {
   const handleSaveFeishu = async () => {
     setFeishuSaving(true);
     try {
-      const webhookUrl = feishuWebhook.trim();
-      await saveFeishuPushSettings({ enabled: feishuSettings.enabled, webhook_url: webhookUrl });
-      setFeishuSettings({ ...feishuSettings, has_webhook: feishuSettings.has_webhook || !!webhookUrl });
-      setFeishuWebhook('');
+      const { enabled, app_id, app_secret, receive_id } = feishuForm;
+      const settings = await saveFeishuPushSettings({ enabled, app_id, app_secret, receive_id });
+      setFeishuSettings(settings);
+      setFeishuForm({ ...settings, app_secret: '' });
       toast.success('飞书推送配置已保存');
     } catch (err) {
       toast.error(err.message || '保存飞书推送配置失败');
@@ -336,7 +341,7 @@ export default function SettingsPage() {
     setFeishuTesting(true);
     try {
       await testFeishuPush();
-      toast.success('测试卡片已发送，请查看飞书群');
+      toast.success('测试卡片已发送，请查看飞书会话');
     } catch (err) {
       toast.error(err.message || '飞书测试推送失败');
     } finally {
@@ -678,32 +683,53 @@ export default function SettingsPage() {
         )}
         {!feishuLoading && feishuSettings && (
           <div className={styles.sectionBody}>
-            <FormField label="启用推送" hint="新邮件卡片将发送到该机器人所在的群。">
+            <FormField label="启用推送" hint="新邮件卡片由企业自建应用发送到指定会话。">
               <label className={styles.switch}>
                 <input
                   type="checkbox"
                   aria-label="启用飞书推送"
-                  checked={feishuSettings.enabled}
+                  checked={feishuForm.enabled}
                   disabled={feishuSaving || feishuTesting}
-                  onChange={(e) => setFeishuSettings({ ...feishuSettings, enabled: e.target.checked })}
+                  onChange={(e) => setFeishuForm({ ...feishuForm, enabled: e.target.checked })}
                 />
                 <span className={styles.slider} />
               </label>
             </FormField>
-            <FormField
-              label="Webhook 地址"
-              hint={feishuSettings.has_webhook ? '地址已保存，留空会保留原地址。' : '在飞书群设置中添加自定义机器人，复制 Webhook 地址。'}
-            >
-              <Input
-                type="password"
-                aria-label="飞书 Webhook 地址"
-                autoComplete="off"
-                value={feishuWebhook}
-                disabled={feishuSaving || feishuTesting}
-                placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…"
-                onChange={(e) => setFeishuWebhook(e.target.value)}
-              />
-            </FormField>
+            <div className={styles.wecomGrid}>
+              <FormField label="App ID" hint="在飞书开放平台的「凭证与基础信息」中查看。">
+                <Input
+                  aria-label="飞书 App ID"
+                  value={feishuForm.app_id}
+                  disabled={feishuSaving || feishuTesting}
+                  placeholder="cli_..."
+                  onChange={(e) => setFeishuForm({ ...feishuForm, app_id: e.target.value })}
+                />
+              </FormField>
+              <FormField
+                label="App Secret"
+                hint={feishuSettings.has_secret && feishuForm.app_id.trim() === feishuSettings.app_id
+                  ? '密钥已保存，留空会保留当前应用的密钥。'
+                  : '填写当前 App ID 对应的密钥。'}
+              >
+                <Input
+                  type="password"
+                  aria-label="飞书 App Secret"
+                  autoComplete="new-password"
+                  value={feishuForm.app_secret}
+                  disabled={feishuSaving || feishuTesting}
+                  onChange={(e) => setFeishuForm({ ...feishuForm, app_secret: e.target.value })}
+                />
+              </FormField>
+              <FormField label="接收目标" hint="用户的 Open ID 以 ou_ 开头，群聊的 Chat ID 以 oc_ 开头。">
+                <Input
+                  aria-label="飞书接收目标"
+                  value={feishuForm.receive_id}
+                  disabled={feishuSaving || feishuTesting}
+                  placeholder="ou_... 或 oc_..."
+                  onChange={(e) => setFeishuForm({ ...feishuForm, receive_id: e.target.value })}
+                />
+              </FormField>
+            </div>
             <div className={styles.pushActions}>
               <Button
                 variant="outline"
@@ -711,8 +737,8 @@ export default function SettingsPage() {
                 icon="send"
                 onClick={handleTestFeishu}
                 loading={feishuTesting}
-                disabled={!feishuSettings.has_webhook || !!feishuWebhook.trim() || feishuSaving}
-                data-disabled-reason={feishuTesting ? '正在发送测试消息' : '请先保存 Webhook 地址'}
+                disabled={!canTestFeishu || feishuSaving}
+                data-disabled-reason={feishuTesting ? '正在发送测试消息' : '请先保存飞书应用和接收目标'}
               >
                 发送测试
               </Button>
