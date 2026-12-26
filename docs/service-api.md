@@ -47,6 +47,7 @@ Token 在邮局「API Token 管理」页面创建，仅在创建时显示一次�
 | `smtpConfigId` | `number` | 否 | 指定 SMTP 配置 ID，不指定则使用默认配置 |
 | `fromName` | `string` | 否 | 发件人名称，不指定则使用 SMTP 配置中的 `sender_name` |
 | `replyTo` | `string` | 否 | 回复地址，收件人回复邮件时会发送到此地址 |
+| `attachments` | `array` | 否 | 附件列表（最多 5 个，Base64 解码后总大小不超过 5MB），每项包含 `filename`（必填）、`content`（必填，Base64）、`contentType`（可选）、`encoding`（可选，默认 `base64`）。附件不会写入 `email_logs` 发送记录表 |
 
 ### 请求示例
 

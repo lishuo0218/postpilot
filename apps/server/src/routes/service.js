@@ -5,6 +5,7 @@ const { pool } = require('../config/database');
 const { unifiedAuth } = require('../middleware/unifiedAuth');
 const { createSmtpTransport, buildFromAddress, sanitizeDisplayName } = require('../utils/smtpTransport');
 const { isValidEmail } = require('../utils/recipientHelper');
+const { parseServiceAttachments } = require('../utils/serviceAttachments');
 
 const router = express.Router();
 
@@ -27,6 +28,7 @@ router.use(unifiedAuth({ requireAuth: true, allowService: true }));
  * - smtpConfigId: number 指定SMTP配置ID（可选，不指定则用默认配置）
  * - fromName: string 发件人名称（可选，不指定则使用SMTP配置中的sender_name）
  * - replyTo: string 回复地址（可选，收件人回复邮件时会发送到此地址）
+ * - attachments: array 附件列表（可选，最多 5 个、解码后总计不超过 5MB；元素含 filename / content(base64) / contentType；不写入 email_logs）
  *
  * 响应：
  * - success: boolean
@@ -35,7 +37,12 @@ router.use(unifiedAuth({ requireAuth: true, allowService: true }));
  */
 router.post('/send', async (req, res) => {
   try {
-    const { to, subject, html, text, cc, bcc, smtpConfigId, fromName, replyTo, templateId, variables } = req.body;
+    const { to, subject, html, text, cc, bcc, smtpConfigId, fromName, replyTo, templateId, variables, attachments } = req.body;
+
+    const parsedAttachments = parseServiceAttachments(attachments);
+    if (!parsedAttachments.ok) {
+      return res.status(400).json({ success: false, error: parsedAttachments.error });
+    }
 
     // 模板渲染：templateId 指向 email_templates，{{key}} 占位用 variables 替换
     // （变量值原样注入，HTML 片段不转义；未提供的变量保留占位符原样）
@@ -137,7 +144,8 @@ router.post('/send', async (req, res) => {
           replyTo: replyTo || undefined,
           subject: finalSubject,
           html: finalHtml || undefined,
-          text: finalText || undefined
+          text: finalText || undefined,
+          attachments: parsedAttachments.attachments.length > 0 ? parsedAttachments.attachments : undefined
         };
 
         const info = await transporter.sendMail(mailOptions);
