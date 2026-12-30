@@ -15,6 +15,12 @@ const SEND_INTERVAL_MS = 250;
 const STREAM_INTERVAL_MS = 250;
 const SUMMARY_ELEMENT_ID = 'summary_md';
 const MAX_ATTACHMENTS_DISPLAY = 10;
+const SUMMARY_PREVIEW_LIMIT = 100;
+const SENDER_PREVIEW_LIMIT = 24;
+const UNSAFE_PREVIEW_CHARS_RE = /[\x00-\x08\x0e-\x1f\x7f-\x84\x86-\x9f\u061c\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+const graphemeSegmenter = typeof Intl?.Segmenter === 'function'
+  ? new Intl.Segmenter('zh-CN', { granularity: 'grapheme' })
+  : null;
 const sendQueues = new Map();
 const tokenCache = new Map();
 const receivedAtFormatter = new Intl.DateTimeFormat('zh-CN', {
@@ -76,6 +82,54 @@ function escapeLarkMd(text) {
   return String(text || '').replace(/([\\*_~`<>\[\]()])/g, '\\$1');
 }
 
+function sanitizeSingleLine(text) {
+  if (typeof text !== 'string') return '';
+  return text.replace(UNSAFE_PREVIEW_CHARS_RE, '').replace(/\s+/g, ' ').trim();
+}
+
+function splitGraphemes(text) {
+  if (graphemeSegmenter) {
+    return Array.from(graphemeSegmenter.segment(text), part => part.segment);
+  }
+  return Array.from(text);
+}
+
+function truncatePreview(text, maxLength = SUMMARY_PREVIEW_LIMIT) {
+  const clean = sanitizeSingleLine(text);
+  if (!clean || maxLength <= 0) return '';
+  const graphemes = splitGraphemes(clean);
+  if (graphemes.length <= maxLength) return clean;
+  if (maxLength === 1) return '…';
+  return graphemes.slice(0, maxLength - 1).join('').trimEnd() + '…';
+}
+
+function filterSummaryItems(items) {
+  if (!Array.isArray(items)) return [];
+  return items.filter(item => item && typeof item.text === 'string' && item.text.trim());
+}
+
+function getSummaryStatusTags(summary) {
+  if (!summary) return [];
+  const tags = [];
+  if (summary.reply) tags.push({ label: '待回复', color: 'red' });
+  if (summary.deadlines.length > 0) tags.push({ label: '有截止', color: 'orange' });
+  if (summary.actions.length > 0) tags.push({ label: '有待办', color: 'blue' });
+  return tags;
+}
+
+function buildCardSummary(fromLabel, subject, summary) {
+  const topStatus = getSummaryStatusTags(summary)[0];
+  const prefix = topStatus ? `[${topStatus.label}] ` : '';
+  const shortFrom = truncatePreview(fromLabel, SENDER_PREVIEW_LIMIT);
+
+  if (!summary?.overview) {
+    return truncatePreview(`${prefix}${shortFrom}：${subject}`);
+  }
+  const hasSubject = subject && subject !== '（无主题）';
+  const tail = hasSubject ? ` — ${subject}` : '';
+  return truncatePreview(`${prefix}${shortFrom}：${summary.overview}${tail}`);
+}
+
 function normalizeSummary(summary) {
   if (!summary) return null;
   if (typeof summary === 'string') {
@@ -85,10 +139,12 @@ function normalizeSummary(summary) {
   if (typeof summary === 'object' && typeof summary.overview === 'string' && summary.overview.trim()) {
     return {
       overview: summary.overview.trim(),
-      keyPoints: Array.isArray(summary.keyPoints) ? summary.keyPoints : [],
-      actions: Array.isArray(summary.actions) ? summary.actions : [],
-      deadlines: Array.isArray(summary.deadlines) ? summary.deadlines : [],
-      reply: summary.reply && typeof summary.reply.text === 'string' ? summary.reply : null
+      keyPoints: filterSummaryItems(summary.keyPoints),
+      actions: filterSummaryItems(summary.actions),
+      deadlines: filterSummaryItems(summary.deadlines),
+      reply: summary.reply && typeof summary.reply.text === 'string' && summary.reply.text.trim()
+        ? summary.reply
+        : null
     };
   }
   return null;
@@ -106,16 +162,8 @@ function buildHeaderTags({ summarizing, attachments, summary }) {
       color: 'neutral'
     });
   }
-  if (summary) {
-    if (summary.reply) {
-      tags.push({ tag: 'text_tag', text: { tag: 'plain_text', content: '待回复' }, color: 'red' });
-    }
-    if (summary.deadlines.length > 0) {
-      tags.push({ tag: 'text_tag', text: { tag: 'plain_text', content: '有截止' }, color: 'orange' });
-    }
-    if (summary.actions.length > 0) {
-      tags.push({ tag: 'text_tag', text: { tag: 'plain_text', content: '有待办' }, color: 'blue' });
-    }
+  for (const status of getSummaryStatusTags(summary)) {
+    tags.push({ tag: 'text_tag', text: { tag: 'plain_text', content: status.label }, color: status.color });
   }
   return tags.slice(0, 3);
 }
@@ -218,10 +266,13 @@ function buildFeishuCard(email, summaryInput, options = {}) {
   const summary = normalizeSummary(summaryInput);
   const attachments = parseAttachments(email.attachments);
 
-  const subject = (email.subject || '').replace(/\s+/g, ' ').trim() || '（无主题）';
-  const sender = email.from_name && email.from_email
-    ? `${email.from_name} <${email.from_email}>`
-    : email.from_name || email.from_email || '未知';
+  const subject = sanitizeSingleLine(email.subject) || '（无主题）';
+  const cleanFromName = sanitizeSingleLine(email.from_name);
+  const cleanFromEmail = sanitizeSingleLine(email.from_email);
+  const fromLabel = cleanFromName || cleanFromEmail || '未知';
+  const sender = cleanFromName && cleanFromEmail
+    ? `${cleanFromName} <${cleanFromEmail}>`
+    : fromLabel;
   const receivedAt = email.received_at ? new Date(email.received_at) : null;
   const time = receivedAt && Number.isFinite(receivedAt.getTime())
     ? receivedAtFormatter.format(receivedAt)
@@ -276,7 +327,11 @@ function buildFeishuCard(email, summaryInput, options = {}) {
   };
   if (textTagList.length > 0) header.text_tag_list = textTagList;
 
-  const config = { width_mode: 'compact', update_multi: true };
+  const config = {
+    width_mode: 'compact',
+    update_multi: true,
+    summary: { content: buildCardSummary(fromLabel, subject, summary) }
+  };
   if (streaming) config.streaming_mode = true;
 
   return {
@@ -600,6 +655,7 @@ module.exports = {
   buildFeishuCard,
   parseAttachments,
   formatFileSize,
+  truncatePreview,
   getFeishuPushConfig,
   getFeishuReceiveIdType,
   handleNewEmailsFeishuPush,
