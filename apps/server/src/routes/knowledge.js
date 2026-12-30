@@ -22,7 +22,13 @@ const {
   getKnowledgeSettings,
   ingestDocumentBuffer,
   revertChangeLog,
+  getUndoStack,
 } = require('../services/knowledgeLearner');
+const {
+  buildMarkdownOutlineTree,
+  flattenOutlineTree,
+  buildKnowledgeGraph,
+} = require('../utils/ds');
 
 const router = express.Router();
 router.use(authMiddleware);
@@ -869,6 +875,9 @@ router.get('/documents/:id', async (req, res) => {
     d.chunks = safeParseJson(d.chunks, []);
     d.tags = safeParseJson(d.tags, []);
     d.manual_locked = d.manual_locked === 1;
+    // 基于栈构建 Markdown 标题大纲多叉树（DFS 后序汇总子树标题数 + 前序目录）
+    d.outlineTree = buildMarkdownOutlineTree(d.content);
+    d.outline = flattenOutlineTree(d.outlineTree);
     res.json({ document: d });
   } catch (err) {
     res.status(500).json({ error: '获取文档详情失败' });
@@ -957,7 +966,57 @@ router.delete('/documents/:id', async (req, res) => {
   }
 });
 
+// ====== 5.5 知识关联图谱（邻接表 + BFS 多跳/最短路径 + 非递归 DFS 连通分量） ======
+
+router.get('/graph', async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const [[contacts], [topics], [documents]] = await Promise.all([
+      pool.query('SELECT id, email, name, company FROM kb_contacts WHERE user_id = ?', [userId]),
+      pool.query('SELECT id, title, status, related_emails, tags FROM kb_topics WHERE user_id = ?', [userId]),
+      pool.query(
+        `SELECT d.id, d.title, d.doc_type, d.summary, d.tags, d.source_email_id, e.from_email AS source_from_email
+         FROM kb_documents d
+         LEFT JOIN inbox_emails e ON d.source_email_id = e.id AND e.user_id = d.user_id
+         WHERE d.user_id = ?`,
+        [userId]
+      ),
+    ]);
+
+    const graph = buildKnowledgeGraph({ contacts, topics, documents });
+    const payload = graph.toJSON();
+
+    const startId = req.query.start ? String(req.query.start).trim() : '';
+    if (startId) {
+      const depth = Math.min(5, Math.max(1, parseInt(req.query.depth, 10) || 2));
+      payload.bfs = graph.bfsNeighbors(startId, depth);
+    }
+
+    const fromId = req.query.from ? String(req.query.from).trim() : '';
+    const toId = req.query.to ? String(req.query.to).trim() : '';
+    if (fromId && toId) {
+      payload.shortestPath = graph.shortestPath(fromId, toId);
+    }
+
+    res.json(payload);
+  } catch (err) {
+    console.error('获取知识关联图谱失败:', err);
+    res.status(500).json({ error: '获取知识关联图谱失败' });
+  }
+});
+
 // ====== 6. AI 学习动态（溯源与回滚） ======
+
+// 查看当前可撤销变更的 LIFO 撤销栈（最新项位于栈顶）
+router.get('/activity/undo-stack', async (req, res) => {
+  try {
+    const result = await getUndoStack(req.user.id, req.query.limit);
+    res.json(result);
+  } catch (err) {
+    console.error('获取撤销栈失败:', err);
+    res.status(500).json({ error: '获取撤销栈失败' });
+  }
+});
 
 router.get('/activity', async (req, res) => {
   try {

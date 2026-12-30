@@ -12,6 +12,7 @@
 const { pool } = require('../config/database');
 const { decrypt } = require('../utils/encryption');
 const { assertPublicHttpUrl } = require('../utils/netGuard');
+const { topK } = require('../utils/ds');
 
 function safeParseJson(val, fallback) {
   if (val === null || val === undefined) return fallback;
@@ -456,16 +457,21 @@ async function retrieveKnowledgeContext(userId, context = {}, options = {}) {
     let bestChunksText = '';
     let bestChunkScore = 0;
     if (Array.isArray(chunks) && chunks.length > 0 && queryTokens.length > 0) {
-      const scoredChunks = chunks.map((ch) => ({
-        ch,
-        s: scoreTextMatch(queryTokens, [
-          { text: ch.heading || '', weight: 2.0 },
-          { text: ch.text || '', weight: 1.0 },
-        ]),
-      })).sort((a, b) => b.s - a.s);
+      // 使用小顶堆 Top-2 选择定位最相关的两个切片（O(n log 2)）
+      const scoredChunks = topK(
+        chunks.map((ch) => ({
+          ch,
+          s: scoreTextMatch(queryTokens, [
+            { text: ch.heading || '', weight: 2.0 },
+            { text: ch.text || '', weight: 1.0 },
+          ]),
+        })),
+        2,
+        (a, b) => a.s - b.s
+      );
 
       if (scoredChunks[0]) bestChunkScore = scoredChunks[0].s;
-      const topChunks = scoredChunks.filter((x) => x.s > 0).slice(0, 2).map((x) => x.ch);
+      const topChunks = scoredChunks.filter((x) => x.s > 0).map((x) => x.ch);
       if (topChunks.length > 0) {
         bestChunksText = topChunks.map((ch) => (ch.heading ? `【${ch.heading}】\n` : '') + ch.text).join('\n---\n');
       }
@@ -542,9 +548,8 @@ async function retrieveKnowledgeContext(userId, context = {}, options = {}) {
     }
   }
 
-  // 4. 本地 Top-24 候选排序 & 可选 LLM 精排
-  scoredCandidates.sort((a, b) => b.score - a.score);
-  const topCandidates = scoredCandidates.slice(0, 24);
+  // 4. 基于小顶堆的 Top-24 候选选择（O(n log 24)）& 可选 LLM 精排
+  const topCandidates = topK(scoredCandidates, 24, (a, b) => a.score - b.score);
   const remainSlots = Math.max(0, maxItems - directItems.length);
 
   let selectedNonDirect = topCandidates.slice(0, remainSlots);

@@ -16,43 +16,52 @@ const { decrypt } = require('../utils/encryption');
 const { assertPublicHttpUrl } = require('../utils/netGuard');
 const { sendToUser } = require('./wsServer');
 const { extractTextFromBuffer, chunkDocumentText } = require('../utils/documentParser');
+const { FifoQueue, buildUndoStack } = require('../utils/ds');
 
-// 单用户串行队列，避免同一用户并发任务在查重→写入窗口内产生竞态
-const userQueues = new Map(); // userId -> { tail: Promise, pending: number, running: boolean }
+// 单用户显式 FIFO 串行任务队列，避免同一用户并发任务在查重→写入窗口内产生竞态
+const userQueues = new Map(); // userId -> { queue: FifoQueue, running: boolean }
 
-function enqueueUserTask(userId, taskFn) {
+function drainUserQueue(userId, state) {
+  if (state.running) return;
+  const next = state.queue.dequeue();
+  if (!next) {
+    userQueues.delete(userId);
+    return;
+  }
+
+  state.running = true;
+  Promise.resolve()
+    .then(() => next.taskFn())
+    .then(
+      (res) => next.resolve(res),
+      (err) => next.reject(err)
+    )
+    .finally(() => {
+      state.running = false;
+      drainUserQueue(userId, state);
+    });
+}
+
+function enqueueUserTask(userId, taskFn, label = 'learn_task') {
   let state = userQueues.get(userId);
   if (!state) {
-    state = { tail: Promise.resolve(), pending: 0, running: false };
+    state = { queue: new FifoQueue(), running: false };
     userQueues.set(userId, state);
   }
-  state.pending += 1;
 
-  const run = state.tail
-    .catch(() => {})
-    .then(async () => {
-      state.running = true;
-      try {
-        return await taskFn();
-      } finally {
-        state.running = false;
-        state.pending = Math.max(0, state.pending - 1);
-        if (state.pending === 0 && !state.running) {
-          userQueues.delete(userId);
-        }
-      }
-    });
-
-  state.tail = run.catch(() => {});
-  return run;
+  return new Promise((resolve, reject) => {
+    state.queue.enqueue({ label, taskFn, resolve, reject });
+    drainUserQueue(userId, state);
+  });
 }
 
 function getQueueStatus(userId) {
   const state = userQueues.get(userId);
-  if (!state) return { running: false, pendingCount: 0 };
+  if (!state) return { running: false, pendingCount: 0, nextTasks: [] };
   return {
     running: !!state.running,
-    pendingCount: state.pending || 0,
+    pendingCount: state.queue.size + (state.running ? 1 : 0),
+    nextTasks: state.queue.toArray(5).map((item) => item.label),
   };
 }
 
@@ -1440,25 +1449,51 @@ async function revertChangeLog(userId, logId) {
 // ====== 异步入队对外接口 ======
 
 function enqueueSentEmailLearning(userId, opts) {
-  return enqueueUserTask(userId, () => processSentEmailsBatch(userId, opts)).catch((err) => {
+  return enqueueUserTask(userId, () => processSentEmailsBatch(userId, opts), 'sent_email').catch((err) => {
     console.error(`[Knowledge] 用户 ${userId} 已发邮件学习失败:`, err.message);
   });
 }
 
 function enqueueDirectSentEmailLearning(userId, mailData) {
-  return enqueueUserTask(userId, () => processDirectSentEmail(userId, mailData)).catch((err) => {
+  return enqueueUserTask(userId, () => processDirectSentEmail(userId, mailData), 'direct_sent').catch((err) => {
     console.error(`[Knowledge] 用户 ${userId} 直发邮件学习失败:`, err.message);
   });
 }
 
 function enqueueInboxEmailsLearning(userId, emailIds) {
-  return enqueueUserTask(userId, () => processInboxEmailsBatch(userId, emailIds)).catch((err) => {
+  return enqueueUserTask(userId, () => processInboxEmailsBatch(userId, emailIds), 'inbox_email').catch((err) => {
     console.error(`[Knowledge] 用户 ${userId} 收件箱学习失败:`, err.message);
   });
 }
 
 function learnFromConversation(userId, messages, sourceType = 'compose_chat') {
-  return enqueueUserTask(userId, () => doLearnFromConversation(userId, messages, sourceType));
+  return enqueueUserTask(userId, () => doLearnFromConversation(userId, messages, sourceType), sourceType);
+}
+
+/**
+ * 构建当前用户可撤销变更记录的 LIFO 撤销栈（最新可撤销项位于栈顶）
+ */
+async function getUndoStack(userId, limit = 50) {
+  const safeLimit = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+  const [rows] = await pool.query(
+    `SELECT id, target_type, target_id, target_title, action, source_type, reverted, created_at
+     FROM kb_change_logs
+     WHERE user_id = ? AND reverted = 0 AND source_type <> 'legacy_migration'
+     ORDER BY created_at DESC, id DESC
+     LIMIT ?`,
+    [userId, safeLimit]
+  );
+  const stack = buildUndoStack(rows);
+  // 导出顺序：从栈顶（最新）到栈底（较早）
+  const items = [];
+  while (!stack.isEmpty()) {
+    items.push(stack.pop());
+  }
+  return {
+    total: items.length,
+    top: items[0] || null,
+    items,
+  };
 }
 
 function enqueueConversationLearning(userId, messages, sourceType = 'agent_chat') {
@@ -1479,4 +1514,5 @@ module.exports = {
   ingestDocumentBuffer,
   saveExplicitKnowledgeFromAgent,
   revertChangeLog,
+  getUndoStack,
 };

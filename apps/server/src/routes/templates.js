@@ -1,6 +1,7 @@
 const express = require('express');
 const { pool } = require('../config/database');
 const { authMiddleware } = require('../middleware/auth');
+const { validateHtmlTags } = require('../utils/ds');
 
 const router = express.Router();
 
@@ -54,7 +55,15 @@ router.post('/', async (req, res) => {
       [req.user.id, name, subject || null, htmlContent]
     );
 
-    res.json({ message: '模板创建成功', id: result.insertId });
+    // 基于显式栈的 HTML 标签配对提示校验（不阻塞保存）
+    const tagCheck = validateHtmlTags(htmlContent);
+
+    res.json({
+      message: '模板创建成功',
+      id: result.insertId,
+      htmlValid: tagCheck.valid,
+      warnings: tagCheck.warnings,
+    });
   } catch (err) {
     console.error('创建模板失败:', err);
     res.status(500).json({ error: '创建模板失败' });
@@ -82,7 +91,13 @@ router.put('/:id', async (req, res) => {
       return res.status(404).json({ error: '模板不存在' });
     }
 
-    res.json({ message: '模板更新成功' });
+    const tagCheck = validateHtmlTags(htmlContent);
+
+    res.json({
+      message: '模板更新成功',
+      htmlValid: tagCheck.valid,
+      warnings: tagCheck.warnings,
+    });
   } catch (err) {
     console.error('更新模板失败:', err);
     res.status(500).json({ error: '更新模板失败' });

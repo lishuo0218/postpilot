@@ -6,19 +6,44 @@ const { startIdleForUser, stopIdleForUser } = require('../services/inboxIdle');
 const { getForwardSettings, forwardInboxEmail } = require('../services/autoForward');
 const { fetchInboxAttachmentBuffer } = require('../services/inboxAttachment');
 const { listInbox } = require('../services/inboxList');
+const { LRUCache, buildEmailThreadTree, findRangeByTimestamp } = require('../utils/ds');
 
 const router = express.Router();
 
 router.use(authMiddleware);
 
-/* ---------- 发件人头像代理（服务端抓取 + 内存缓存） ---------- */
+/* ---------- 发件人头像代理（服务端抓取 + 双向链表 LRU 缓存） ---------- */
 
 const AVATAR_CACHE_TTL = 7 * 24 * 60 * 60 * 1000;
 const AVATAR_NEGATIVE_TTL = 12 * 60 * 60 * 1000;
 const AVATAR_CACHE_MAX = 500;
 const AVATAR_TIMEOUT_MS = 5000;
 const AVATAR_MAX_BYTES = 200 * 1024;
-const avatarCache = new Map();
+const avatarCache = new LRUCache(AVATAR_CACHE_MAX);
+
+/* ---------- 最近浏览邮件历史（按用户隔离的双向链表 LRU 缓存） ---------- */
+
+const RECENT_USER_MAX = 200;
+const RECENT_EMAIL_MAX = 30;
+const userRecentCaches = new LRUCache(RECENT_USER_MAX);
+
+function recordRecentEmail(userId, email) {
+  if (!userId || !email || !email.id) return;
+  let cache = userRecentCaches.get(userId);
+  if (!cache) {
+    cache = new LRUCache(RECENT_EMAIL_MAX);
+    userRecentCaches.set(userId, cache);
+  }
+  cache.set(email.id, {
+    id: email.id,
+    subject: email.subject || '(无主题)',
+    from_email: email.from_email || '',
+    from_name: email.from_name || '',
+    received_at: email.received_at || null,
+    is_read: email.is_read ? 1 : 0,
+    viewedAt: new Date().toISOString(),
+  });
+}
 
 // 仅接受常见位图格式，拒绝 SVG/HTML，避免把上游内容当作脚本执行
 function sniffAvatarType(buf) {
@@ -36,11 +61,7 @@ function sniffAvatarType(buf) {
 }
 
 function setAvatarCache(key, value) {
-  if (avatarCache.has(key)) avatarCache.delete(key);
   avatarCache.set(key, value);
-  while (avatarCache.size > AVATAR_CACHE_MAX) {
-    avatarCache.delete(avatarCache.keys().next().value);
-  }
 }
 
 async function fetchAvatarImage(url) {
@@ -97,6 +118,7 @@ router.get('/avatar', async (req, res) => {
       res.setHeader('Cache-Control', 'private, max-age=86400');
       return res.send(cached.image.buffer);
     }
+    if (cached) avatarCache.delete(cacheKey);
 
     const urls = [];
     if (qqNumber) urls.push('https://q1.qlogo.cn/g?b=qq&nk=' + qqNumber + '%40qq.com&s=100');
@@ -241,10 +263,80 @@ router.get('/emails/:id', async (req, res) => {
       }
     }
 
+    // 记录至双向链表 LRU 最近浏览历史（O(1) 移至链表头部）
+    recordRecentEmail(req.user.id, email);
+
     res.json({ email: email });
   } catch (err) {
     console.error('获取邮件详情失败:', err);
     res.status(500).json({ error: '获取邮件详情失败' });
+  }
+});
+
+// 获取最近浏览邮件列表（按双向链表 LRU 顺序由近及远返回，支持二分查找按时间区间过滤）
+router.get('/recent', (req, res) => {
+  const limit = Math.min(RECENT_EMAIL_MAX, Math.max(1, parseInt(req.query.limit, 10) || 10));
+  const cache = userRecentCaches.peek(req.user.id);
+  let emails = cache ? cache.entriesMostRecent(RECENT_EMAIL_MAX).map((item) => item.value) : [];
+
+  const startMs = req.query.startTime ? new Date(req.query.startTime).getTime() : NaN;
+  const endMs = req.query.endTime ? new Date(req.query.endTime).getTime() : NaN;
+  if (Number.isFinite(startMs) || Number.isFinite(endMs)) {
+    // 链表导出的序列按 viewedAt 降序，反转后为升序供二分查找 O(log n) 定位区间
+    const ascending = emails.slice().reverse();
+    const lo = Number.isFinite(startMs) ? startMs : -Infinity;
+    const hi = Number.isFinite(endMs) ? endMs : Infinity;
+    emails = findRangeByTimestamp(ascending, lo, hi, (e) => new Date(e.viewedAt).getTime()).reverse();
+  }
+
+  res.json({ emails: emails.slice(0, limit), capacity: RECENT_EMAIL_MAX });
+});
+
+// 获取按归一化主题构建的邮件会话多叉树
+router.get('/threads', async (req, res) => {
+  try {
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 200));
+    const accountId = req.query.accountId ? parseInt(req.query.accountId, 10) : null;
+    const keyword = req.query.keyword ? String(req.query.keyword).substring(0, 100) : null;
+
+    let whereSql = 'WHERE user_id = ?';
+    const params = [req.user.id];
+    if (accountId) {
+      whereSql += ' AND smtp_config_id = ?';
+      params.push(accountId);
+    }
+    if (keyword) {
+      const kw = '%' + keyword + '%';
+      whereSql += ' AND (subject LIKE ? OR from_email LIKE ? OR from_name LIKE ?)';
+      params.push(kw, kw, kw);
+    }
+
+    const [rows] = await pool.query(
+      'SELECT id, subject, from_email, from_name, received_at, is_read, attachments FROM inbox_emails ' +
+      whereSql + ' ORDER BY received_at DESC, id DESC LIMIT ?',
+      params.concat([limit])
+    );
+
+    const emails = rows.map((row) => {
+      let atts = row.attachments;
+      if (atts && typeof atts === 'string') {
+        try { atts = JSON.parse(atts); } catch { atts = null; }
+      }
+      return {
+        ...row,
+        hasAttachments: Array.isArray(atts) && atts.length > 0,
+      };
+    });
+
+    const threads = buildEmailThreadTree(emails);
+    res.json({
+      threads,
+      totalEmails: emails.length,
+      totalThreads: threads.length,
+    });
+  } catch (err) {
+    console.error('获取邮件会话树失败:', err);
+    res.status(500).json({ error: '获取邮件会话树失败' });
   }
 });
 
