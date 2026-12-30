@@ -1,4 +1,5 @@
 const { setTimeout: delay } = require('node:timers/promises');
+const { convert: htmlToText } = require('html-to-text');
 const { getAppConfig } = require('../config/appConfig');
 const { pool } = require('../config/database');
 const { decrypt } = require('../utils/encryption');
@@ -150,8 +151,85 @@ function normalizeSummary(summary) {
   return null;
 }
 
-function buildHeaderTags({ summarizing, attachments, summary }) {
+const OTP_KEYWORD_RE = /(?:验证码|校验码|动态码|登录码|安全码|一次性密码|one[- ]time\s+(?:password|passcode|code)|verification\s+code|security\s+code|login\s+code|\bOTP\b)/i;
+const OTP_AFTER_KEYWORD_RE = /(?:验证码|校验码|动态码|登录码|安全码|一次性密码|one[- ]time\s+(?:password|passcode|code)|verification\s+code|security\s+code|login\s+code|\bOTP\b)[^\d]{0,30}?(\d{4,8})(?!\d|[-/年])/i;
+const OTP_BEFORE_KEYWORD_RE = /(?<!\d)(\d{4,8})(?!\d|[-/年])[^\d]{0,18}?(?:为您的|是你的|是您的|为|is\s+your\s+|is\s+the\s+)(?:验证码|校验码|动态码|登录码|安全码|verification\s+code|security\s+code|one[- ]time\s+(?:password|passcode|code)|\bOTP\b)/i;
+const OTP_STANDALONE_RE = /(?<!\d)(\d{4,8})(?!\d|[-/年])/g;
+const OTP_EXPIRES_ZH_RE = /(\d+\s*(?:秒|分钟|小时|天))\s*(?:内有效|后失效|有效)/;
+const OTP_EXPIRES_ZH_ALT_RE = /有效期(?:为|是)?\s*[:：]?\s*(\d+\s*(?:秒|分钟|小时|天))/;
+const OTP_EXPIRES_EN_RE = /(?:valid|expires?)\s+(?:for|in)\s+(\d+)\s*(seconds?|minutes?|hours?|days?)/i;
+
+function normalizeExpiryUnit(unit) {
+  const lower = String(unit || '').toLowerCase();
+  if (lower.startsWith('sec')) return '秒';
+  if (lower.startsWith('min')) return '分钟';
+  if (lower.startsWith('hour')) return '小时';
+  if (lower.startsWith('day')) return '天';
+  return lower;
+}
+
+function extractOtpExpiresIn(text) {
+  const zh = text.match(OTP_EXPIRES_ZH_RE) || text.match(OTP_EXPIRES_ZH_ALT_RE);
+  if (zh) return `${zh[1].replace(/\s+/g, ' ')}内有效`;
+  const en = text.match(OTP_EXPIRES_EN_RE);
+  if (en) return `${en[1]} ${normalizeExpiryUnit(en[2])}内有效`;
+  return null;
+}
+
+function extractVerificationCode(email) {
+  const subject = String(email?.subject || '').trim();
+  let body = String(email?.body_text || '').trim();
+  if (!body && email?.body_html) {
+    body = htmlToText(String(email.body_html).slice(0, 20000), {
+      wordwrap: false,
+      selectors: [
+        { selector: 'a', options: { ignoreHref: true } },
+        { selector: 'img', format: 'skip' }
+      ]
+    }).trim();
+  }
+  const combined = `${subject}\n${body}`.slice(0, 4000);
+  if (!OTP_KEYWORD_RE.test(combined)) return null;
+
+  const afterMatch = combined.match(OTP_AFTER_KEYWORD_RE);
+  let code = afterMatch?.[1] || null;
+
+  if (!code) {
+    const beforeMatch = combined.match(OTP_BEFORE_KEYWORD_RE);
+    code = beforeMatch?.[1] || null;
+  }
+
+  if (!code && OTP_KEYWORD_RE.test(subject)) {
+    const matches = combined.matchAll(OTP_STANDALONE_RE);
+    for (const m of matches) {
+      const candidate = m[1];
+      // 跳过明显像年份或长编号之外的噪音（4 位 19xx/20xx 若正文中有其他数字则优先跳过）。
+      if (/^(?:19|20)\d{2}$/.test(candidate)) continue;
+      code = candidate;
+      break;
+    }
+  }
+
+  if (!code) return null;
+  return {
+    code,
+    expiresIn: extractOtpExpiresIn(combined)
+  };
+}
+
+function buildHeaderTags({ summarizing, attachments, summary, otp }) {
   const tags = [];
+  if (otp) {
+    tags.push({ tag: 'text_tag', text: { tag: 'plain_text', content: '验证码' }, color: 'wathet' });
+    if (attachments.length > 0) {
+      tags.push({
+        tag: 'text_tag',
+        text: { tag: 'plain_text', content: `${attachments.length} 个附件` },
+        color: 'neutral'
+      });
+    }
+    return tags.slice(0, 3);
+  }
   if (summarizing) {
     tags.push({ tag: 'text_tag', text: { tag: 'plain_text', content: '摘要中' }, color: 'wathet' });
   }
@@ -169,31 +247,51 @@ function buildHeaderTags({ summarizing, attachments, summary }) {
 }
 
 function formatSummaryMarkdown(overview, summarizing) {
-  if (overview) return '**摘要**：' + escapeLarkMd(overview);
-  if (summarizing) return '摘要生成中…';
+  if (overview) return '📝 **摘要**：' + escapeLarkMd(overview);
+  if (summarizing) return '📝 摘要生成中…';
   return '';
+}
+
+function buildAttentionHighlight(summary) {
+  if (!summary) return null;
+  const parts = [];
+  if (summary.deadlines.length > 0) {
+    const first = summary.deadlines[0];
+    const when = first.when ? `${escapeLarkMd(first.when)} · ` : '';
+    const extra = summary.deadlines.length > 1 ? ` 等 ${summary.deadlines.length} 项` : '';
+    parts.push(`⏰ **截止**：${when}${escapeLarkMd(first.text)}${extra}`);
+  }
+  if (summary.reply?.text) {
+    parts.push(`↩️ **待回复**：${escapeLarkMd(summary.reply.text)}`);
+  }
+  if (parts.length === 0) return null;
+  return {
+    tag: 'markdown',
+    content: parts.join('\n')
+  };
 }
 
 function buildAiDetailsPanel(summary) {
   if (!summary) return null;
   const lines = [];
-  if (summary.reply?.text) {
-    lines.push(`**回复要求**：${escapeLarkMd(summary.reply.text)}`);
-  }
-  if (summary.deadlines.length > 0) {
-    lines.push('**截止时间**');
-    for (const item of summary.deadlines) {
-      const when = item.when ? `（${escapeLarkMd(item.when)}）` : '';
-      lines.push(`• ${escapeLarkMd(item.text)}${when}`);
-    }
-  }
+  const counts = [];
   if (summary.actions.length > 0) {
+    counts.push(`待办 ${summary.actions.length}`);
     lines.push('**待办事项**');
     for (const item of summary.actions) {
       lines.push(`• ${escapeLarkMd(item.text)}`);
     }
   }
+  if (summary.deadlines.length > 1) {
+    counts.push(`截止 ${summary.deadlines.length}`);
+    lines.push('**全部截止时间**');
+    for (const item of summary.deadlines) {
+      const when = item.when ? `（${escapeLarkMd(item.when)}）` : '';
+      lines.push(`• ${escapeLarkMd(item.text)}${when}`);
+    }
+  }
   if (summary.keyPoints.length > 0) {
+    counts.push(`要点 ${summary.keyPoints.length}`);
     lines.push('**关键要点**');
     for (const item of summary.keyPoints) {
       lines.push(`• ${escapeLarkMd(item.text)}`);
@@ -208,7 +306,7 @@ function buildAiDetailsPanel(summary) {
     header: {
       title: {
         tag: 'markdown',
-        content: '**展开 AI 详情**（要点 / 待办 / 截止）'
+        content: `**AI 详情**（${counts.join(' · ')}）`
       }
     },
     elements: [
@@ -247,23 +345,34 @@ function buildAttachmentsPanel(attachments) {
 function buildFeishuCard(email, summaryInput, options = {}) {
   // 测试卡片打开收件箱，真实通知定位到对应邮件。
   const isTest = email.id == null;
+  const appConfig = getAppConfig();
   let url;
   try {
-    url = new URL(getAppConfig().publicBaseUrl);
+    url = new URL(appConfig.publicBaseUrl);
   } catch {
     throw new Error('请配置有效的邮局外部访问地址 PUBLIC_BASE_URL');
   }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('请配置有效的邮局外部访问地址 PUBLIC_BASE_URL');
   }
-  url.pathname = url.pathname.replace(/\/+$/, '') + '/inbox';
-  url.search = '';
+  const basePath = url.pathname.replace(/\/+$/, '');
+  const targetPath = basePath + '/inbox' + (isTest ? '' : `?id=${encodeURIComponent(email.id)}`);
+  if (appConfig.feishuSsoEnabled) {
+    // 启用飞书免登时，按钮先走 SSO 入口（已登录会直接透传跳转）。
+    url.pathname = basePath + '/api/auth/feishu/start';
+    url.search = '';
+    url.searchParams.set('next', targetPath);
+  } else {
+    url.pathname = basePath + '/inbox';
+    url.search = '';
+    if (!isTest) url.searchParams.set('id', email.id);
+  }
   url.hash = '';
-  if (!isTest) url.searchParams.set('id', email.id);
 
   const summarizing = Boolean(options.summarizing);
   const streaming = Boolean(options.streaming);
-  const summary = normalizeSummary(summaryInput);
+  const otp = options.otp || null;
+  const summary = otp ? null : normalizeSummary(summaryInput);
   const attachments = parseAttachments(email.attachments);
 
   const subject = sanitizeSingleLine(email.subject) || '（无主题）';
@@ -278,51 +387,86 @@ function buildFeishuCard(email, summaryInput, options = {}) {
     ? receivedAtFormatter.format(receivedAt)
     : '未知';
 
-  const needsAttention = Boolean(summary && (summary.reply || summary.deadlines.length > 0));
-  const textTagList = buildHeaderTags({ summarizing, attachments, summary });
+  const needsAttention = !otp && Boolean(summary && (summary.reply || summary.deadlines.length > 0));
+  const textTagList = buildHeaderTags({ summarizing: otp ? false : summarizing, attachments, summary, otp });
 
   const elements = [];
-  const summaryContent = formatSummaryMarkdown(summary?.overview, summarizing);
-  if (summaryContent || streaming) {
+  if (otp) {
+    const expiry = otp.expiresIn ? `（${escapeLarkMd(otp.expiresIn)}）` : '';
     elements.push({
       tag: 'markdown',
-      element_id: SUMMARY_ELEMENT_ID,
-      content: summaryContent || '摘要生成中…'
+      content: `🔐 验证码：\`${otp.code}\`${expiry}`
     });
-  }
+  } else {
+    const summaryContent = formatSummaryMarkdown(summary?.overview, summarizing);
+    if (summaryContent || streaming) {
+      elements.push({
+        tag: 'markdown',
+        element_id: SUMMARY_ELEMENT_ID,
+        content: summaryContent || '📝 摘要生成中…'
+      });
+    }
 
-  const aiPanel = buildAiDetailsPanel(summary);
-  if (aiPanel) elements.push(aiPanel);
+    const attentionHighlight = buildAttentionHighlight(summary);
+    if (attentionHighlight) elements.push(attentionHighlight);
+
+    const aiPanel = buildAiDetailsPanel(summary);
+    if (aiPanel) elements.push(aiPanel);
+  }
 
   const attachmentsPanel = buildAttachmentsPanel(attachments);
   if (attachmentsPanel) elements.push(attachmentsPanel);
 
   elements.push(
+    { tag: 'hr', margin: '4px 0 4px 0' },
     {
-      tag: 'div',
-      text: { tag: 'plain_text', content: time, text_size: 'notation', text_color: 'grey-600' }
-    },
-    {
-      tag: 'button',
-      type: 'primary_filled',
-      size: 'medium',
-      width: 'default',
-      margin: '4px 0 0 0',
-      text: { tag: 'plain_text', content: '查看邮件' },
-      behaviors: [{
-        type: 'open_url',
-        default_url: url.href,
-        pc_url: '',
-        ios_url: '',
-        android_url: ''
-      }]
+      tag: 'column_set',
+      flex_mode: 'none',
+      horizontal_spacing: 'small',
+      horizontal_align: 'left',
+      columns: [
+        {
+          tag: 'column',
+          width: 'weighted',
+          weight: 1,
+          vertical_align: 'center',
+          elements: [
+            {
+              tag: 'div',
+              text: { tag: 'plain_text', content: time, text_size: 'notation', text_color: 'grey-600' }
+            }
+          ]
+        },
+        {
+          tag: 'column',
+          width: 'auto',
+          vertical_align: 'center',
+          elements: [
+            {
+              tag: 'button',
+              type: 'primary_filled',
+              size: 'small',
+              width: 'default',
+              text: { tag: 'plain_text', content: '查看邮件' },
+              behaviors: [{
+                type: 'open_url',
+                default_url: url.href,
+                pc_url: '',
+                ios_url: '',
+                android_url: ''
+              }]
+            }
+          ]
+        }
+      ]
     }
   );
 
+  const headerPrefix = otp ? '🔐 ' : (needsAttention ? '⏰ ' : '✉️ ');
   const header = {
-    template: needsAttention ? 'orange' : 'blue',
+    template: otp ? 'wathet' : (needsAttention ? 'orange' : 'blue'),
     padding: '10px 12px 10px 12px',
-    title: { tag: 'plain_text', content: subject },
+    title: { tag: 'plain_text', content: headerPrefix + subject },
     subtitle: { tag: 'plain_text', content: sender }
   };
   if (textTagList.length > 0) header.text_tag_list = textTagList;
@@ -554,10 +698,16 @@ async function addCardSummary(userId, config, email, messageId, cardId) {
       sequence: ++sequence,
       card: { type: 'card_json', data: JSON.stringify(finalCard) }
     }, 'PUT');
+    if (!summary) {
+      console.error(`飞书邮件摘要为空，已关闭流式卡片 (emailId=${email.id})`);
+    }
     return;
   }
 
-  if (!summary) return;
+  if (!summary) {
+    console.error(`飞书邮件摘要为空，跳过 PATCH 更新 (emailId=${email.id})`);
+    return;
+  }
   await requestFeishuAsApp(userId, config, MESSAGE_URL + '/' + encodeURIComponent(messageId), {
     content: JSON.stringify(finalCard)
   }, 'PATCH');
@@ -573,7 +723,8 @@ async function handleNewEmailsFeishuPush(userId, emailIds) {
   for (const emailId of emailIds) {
     // 批量推送期间允许停用或更换配置。
     const [rows] = await pool.query(
-      `SELECT e.id, e.subject, e.from_email, e.from_name, e.received_at, e.attachments, s.feishu_summary_enabled
+      `SELECT e.id, e.subject, e.from_email, e.from_name, e.received_at, e.attachments,
+              e.body_text, e.body_html, s.feishu_summary_enabled
        FROM inbox_emails e JOIN inbox_settings s ON s.user_id = e.user_id
        WHERE e.user_id = ? AND e.id = ? AND s.feishu_push_enabled = 1
          AND s.feishu_app_id = ? AND s.feishu_app_secret_encrypted = ? AND s.feishu_receive_id = ?`,
@@ -582,6 +733,12 @@ async function handleNewEmailsFeishuPush(userId, emailIds) {
     const email = rows[0];
     if (!email) continue;
     try {
+      const otp = extractVerificationCode(email);
+      if (otp) {
+        // 验证码邮件直接突出显示验证码与有效期，跳过 AI 摘要。
+        await sendCard(userId, config, buildFeishuCard(email, null, { otp }));
+        continue;
+      }
       const wantSummary = Boolean(email.feishu_summary_enabled);
       let messageId;
       let cardId = null;
@@ -653,6 +810,7 @@ async function sendFeishuTestPush(userId, config) {
 
 module.exports = {
   buildFeishuCard,
+  extractVerificationCode,
   parseAttachments,
   formatFileSize,
   truncatePreview,

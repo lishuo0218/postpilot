@@ -3,8 +3,21 @@ const { test } = require('node:test');
 
 process.env.PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || 'https://mail.example.com';
 
-const { buildFeishuCard, parseAttachments, formatFileSize, truncatePreview } =
+const { buildFeishuCard, extractVerificationCode, parseAttachments, formatFileSize, truncatePreview } =
   require('../apps/server/src/services/feishuPush');
+
+function findButton(card) {
+  for (const el of card.body.elements) {
+    if (el.tag === 'button') return el;
+    if (el.tag === 'column_set') {
+      for (const col of el.columns) {
+        const btn = col.elements.find(c => c.tag === 'button');
+        if (btn) return btn;
+      }
+    }
+  }
+  return null;
+}
 
 test('parseAttachments handles JSON strings, arrays, and invalid values', () => {
   assert.deepEqual(parseAttachments(null), []);
@@ -29,7 +42,7 @@ test('formatFileSize formats bytes, KB, and MB cleanly', () => {
   assert.equal(formatFileSize(2 * 1024 * 1024), '2.0 MB');
 });
 
-test('buildFeishuCard builds compact blue card with streaming tag while summarizing', () => {
+test('buildFeishuCard builds compact blue card with streaming tag and two-column footer', () => {
   const card = buildFeishuCard({
     id: 42,
     subject: '项目周报',
@@ -44,6 +57,7 @@ test('buildFeishuCard builds compact blue card with streaming tag while summariz
   assert.equal(card.config.streaming_mode, true);
   assert.equal(card.config.summary.content, '张三：项目周报');
   assert.equal(card.header.template, 'blue');
+  assert.equal(card.header.title.content, '✉️ 项目周报');
   assert.deepEqual(
     card.header.text_tag_list.map(t => t.text.content),
     ['摘要中', '1 个附件']
@@ -51,18 +65,20 @@ test('buildFeishuCard builds compact blue card with streaming tag while summariz
 
   const summaryEl = card.body.elements.find(el => el.element_id === 'summary_md');
   assert.equal(summaryEl.tag, 'markdown');
-  assert.equal(summaryEl.content, '摘要生成中…');
+  assert.equal(summaryEl.content, '📝 摘要生成中…');
 
   const panels = card.body.elements.filter(el => el.tag === 'collapsible_panel');
   assert.equal(panels.length, 1);
   assert.equal(panels[0].expanded, false);
   assert.match(panels[0].header.title.content, /附件列表/);
 
-  const button = card.body.elements.find(el => el.tag === 'button');
+  assert.ok(card.body.elements.some(el => el.tag === 'hr'));
+  assert.ok(card.body.elements.some(el => el.tag === 'column_set'));
+  const button = findButton(card);
   assert.equal(button.behaviors[0].default_url, 'https://mail.example.com/inbox?id=42');
 });
 
-test('buildFeishuCard switches to orange header, caps tags at 3, and includes AI & attachment panels', () => {
+test('buildFeishuCard highlights reply/deadline, shows counts in panel title, and uses orange header', () => {
   const card = buildFeishuCard({
     subject: '【重要】预算确认',
     from_email: 'finance@example.com',
@@ -85,22 +101,26 @@ test('buildFeishuCard switches to orange header, caps tags at 3, and includes AI
     '[待回复] finance@example.com：请核对附件预算并尽快答复。 — 【重要】预算确认'
   );
   assert.equal(card.header.template, 'orange');
+  assert.equal(card.header.title.content, '⏰ 【重要】预算确认');
   assert.equal(card.header.text_tag_list.length, 3);
   assert.deepEqual(
     card.header.text_tag_list.map(t => t.text.content),
     ['2 个附件', '待回复', '有截止']
   );
 
+  const highlight = card.body.elements.find(el => el.tag === 'markdown' && el.element_id !== 'summary_md');
+  assert.match(highlight.content, /⏰ \*\*截止\*\*：本周五前 · 提交确认/);
+  assert.match(highlight.content, /↩️ \*\*待回复\*\*：回复确认无误/);
+
   const panels = card.body.elements.filter(el => el.tag === 'collapsible_panel');
   assert.equal(panels.length, 2);
   assert.equal(panels[0].expanded, false);
-  assert.match(panels[0].elements[0].content, /回复要求/);
-  assert.match(panels[0].elements[0].content, /截止时间/);
+  assert.equal(panels[0].header.title.content, '**AI 详情**（待办 1 · 要点 1）');
   assert.match(panels[0].elements[0].content, /待办事项/);
   assert.match(panels[0].elements[0].content, /关键要点/);
   assert.match(panels[1].elements[0].content, /budget\\_\\\[2026\\\]\.xlsx/);
 
-  const button = card.body.elements.find(el => el.tag === 'button');
+  const button = findButton(card);
   assert.equal(button.behaviors[0].default_url, 'https://mail.example.com/inbox');
 });
 
@@ -113,9 +133,82 @@ test('buildFeishuCard supports legacy plain string summary with blue header', ()
 
   assert.equal(card.header.template, 'blue');
   assert.equal(card.config.summary.content, 'notice@example.com：例会改在周二上午十点。 — 通知');
+  assert.equal(card.header.title.content, '✉️ 通知');
   assert.equal(card.header.text_tag_list, undefined);
   const summaryEl = card.body.elements.find(el => el.element_id === 'summary_md');
-  assert.equal(summaryEl.content, '**摘要**：例会改在周二上午十点。');
+  assert.equal(summaryEl.content, '📝 **摘要**：例会改在周二上午十点。');
+  assert.equal(card.body.elements.filter(el => el.tag === 'collapsible_panel').length, 0);
+});
+
+test('buildFeishuCard routes button through Feishu SSO start when enabled', () => {
+  const prevId = process.env.FEISHU_SSO_APP_ID;
+  const prevSecret = process.env.FEISHU_SSO_APP_SECRET;
+  process.env.FEISHU_SSO_APP_ID = 'cli_sso_test';
+  process.env.FEISHU_SSO_APP_SECRET = 'sec_sso_test';
+  try {
+    const card = buildFeishuCard({ id: 99, subject: '免登测试', from_email: 'a@example.com' });
+    const button = findButton(card);
+    assert.equal(
+      button.behaviors[0].default_url,
+      'https://mail.example.com/api/auth/feishu/start?next=%2Finbox%3Fid%3D99'
+    );
+  } finally {
+    if (prevId === undefined) delete process.env.FEISHU_SSO_APP_ID;
+    else process.env.FEISHU_SSO_APP_ID = prevId;
+    if (prevSecret === undefined) delete process.env.FEISHU_SSO_APP_SECRET;
+    else process.env.FEISHU_SSO_APP_SECRET = prevSecret;
+  }
+});
+
+test('extractVerificationCode detects Chinese and English OTP emails and ignores normal emails', () => {
+  assert.deepEqual(
+    extractVerificationCode({
+      subject: '登录验证码通知',
+      body_text: '您的验证码是 482910，5 分钟内有效，请勿泄露。'
+    }),
+    { code: '482910', expiresIn: '5 分钟内有效' }
+  );
+  assert.deepEqual(
+    extractVerificationCode({
+      subject: 'Your verification code',
+      body_html: '<p>Your verification code is <b>903124</b>. Valid for 10 minutes.</p>'
+    }),
+    { code: '903124', expiresIn: '10 分钟内有效' }
+  );
+  assert.deepEqual(
+    extractVerificationCode({
+      subject: '安全通知',
+      body_text: '654321 是您的动态码，有效期为 3 分钟。'
+    }),
+    { code: '654321', expiresIn: '3 分钟内有效' }
+  );
+  assert.equal(
+    extractVerificationCode({
+      subject: '2026 年项目预算通知',
+      body_text: '请在本周五前提交预算表。'
+    }),
+    null
+  );
+});
+
+test('buildFeishuCard renders wathet OTP card without deadline tag or AI panel', () => {
+  const card = buildFeishuCard({
+    id: 123,
+    subject: '登录验证码',
+    from_email: 'noreply@example.com'
+  }, {
+    overview: '验证码 482910',
+    deadlines: [{ text: '验证码失效', when: '5 分钟内' }],
+    reply: { text: '无需回复' }
+  }, { otp: { code: '482910', expiresIn: '5 分钟内有效' } });
+
+  assert.equal(card.header.template, 'wathet');
+  assert.equal(card.header.title.content, '🔐 登录验证码');
+  assert.deepEqual(
+    card.header.text_tag_list.map(t => t.text.content),
+    ['验证码']
+  );
+  assert.equal(card.body.elements[0].content, '🔐 验证码：`482910`（5 分钟内有效）');
   assert.equal(card.body.elements.filter(el => el.tag === 'collapsible_panel').length, 0);
 });
 
@@ -179,7 +272,7 @@ test('buildFeishuCard sanitizes controls/bidi chars, non-strings, and blank summ
   assert.equal(card.header.template, 'blue');
   assert.equal(card.header.text_tag_list, undefined);
   assert.equal(card.header.subtitle.content, 'alice@example.com');
-  assert.equal(card.header.title.content, '重要通知👨‍👩‍👧‍👦');
+  assert.equal(card.header.title.content, '✉️ 重要通知👨‍👩‍👧‍👦');
   assert.equal(card.config.summary.content, 'alice@example.com：请查看详情。 — 重要通知👨‍👩‍👧‍👦');
 
   const fallbackCard = buildFeishuCard({ id: 13, subject: 12345, from_name: null, from_email: '' }, null);

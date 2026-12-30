@@ -1197,6 +1197,17 @@ router.get('/feishu/start', async (req, res) => {
   const defaultNext = mode === 'bind' ? '/settings?tab=feishu' : '/inbox';
   const next = sanitizeRedirectPath(typeof req.query.next === 'string' ? req.query.next : defaultNext);
   const safeNext = next === '/' && mode === 'login' ? '/inbox' : next;
+
+  // 若当前会话已登录且通过白名单校验，直接跳转目标页，免重复 OAuth。
+  if (mode === 'login') {
+    const token = req.cookies && req.cookies.token;
+    const verified = token ? verifyToken(token) : null;
+    const uid = verified && verified.decoded ? Number(verified.decoded.id) : 0;
+    if (uid && Number.isInteger(uid) && await getUserAccessStatus(uid) === 'approved') {
+      return res.redirect(safeNext);
+    }
+  }
+
   const { state, cookieValue } = createFeishuStateToken({ mode, userId: bindUserId, next: safeNext });
   res.cookie(FEISHU_STATE_COOKIE, cookieValue, { ...feishuStateCookieOptions, maxAge: FEISHU_STATE_TTL_MS });
   res.redirect(buildFeishuAuthorizeUrl({ state, config }));

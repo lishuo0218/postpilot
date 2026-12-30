@@ -43,6 +43,7 @@ async function requestSummary(userId, email, signal, onOverview) {
   });
   if (!response.ok) {
     await response.body?.cancel();
+    console.error(`[FeishuSummary] AI API HTTP ${response.status} (userId=${userId})`);
     return null;
   }
 
@@ -60,9 +61,17 @@ async function requestSummary(userId, email, signal, onOverview) {
       await onOverview(preview.text);
     }
   } : undefined);
-  if (typeof message?.content !== 'string' || message.tool_calls?.length) return null;
+  if (typeof message?.content !== 'string' || message.tool_calls?.length) {
+    console.error(`[FeishuSummary] AI 响应缺少文本内容 (userId=${userId})`);
+    return lastPreview ? { overview: lastPreview, keyPoints: [], actions: [], deadlines: [], reply: null } : null;
+  }
 
-  return parseInboxSummary(message.content, input);
+  try {
+    return parseInboxSummary(message.content, input);
+  } catch (err) {
+    console.error(`[FeishuSummary] 摘要 JSON 解析失败 (userId=${userId}):`, err.name);
+    return lastPreview ? { overview: lastPreview, keyPoints: [], actions: [], deadlines: [], reply: null } : null;
+  }
 }
 
 async function getFeishuEmailSummary(userId, email, options = {}) {
@@ -72,13 +81,15 @@ async function getFeishuEmailSummary(userId, email, options = {}) {
   const timeout = new Promise(resolve => {
     timer = setTimeout(() => {
       controller.abort();
+      console.error(`[FeishuSummary] 摘要生成超时 (${SUMMARY_TIMEOUT_MS}ms, userId=${userId})`);
       resolve(null);
     }, SUMMARY_TIMEOUT_MS);
   });
   try {
     return await Promise.race([requestSummary(userId, email, controller.signal, onOverview), timeout]);
-  } catch {
-    // 邮件正文和模型返回的错误信息都可能含有敏感数据。
+  } catch (err) {
+    // 只记录错误类型，避免泄露邮件正文或模型返回内容。
+    console.error(`[FeishuSummary] 摘要请求异常 (userId=${userId}):`, err?.name || 'Error');
     return null;
   } finally {
     clearTimeout(timer);
