@@ -1,3 +1,9 @@
+/**
+ * 就是整个 ds/ 数据结构文件夹的“总前台”。
+ * 把链表/LRU、队列、栈、二分查找、堆/归并排序、树、图这些文件统一打包导出，
+ * 外面其他业务代码想用哪个，直接从这里 require 一下就行，不用到处找路径。
+ */
+
 const { ListNode, DoublyLinkedList, LRUCache } = require('./lruCache');
 const { QueueNode, FifoQueue } = require('./fifoQueue');
 const { Stack, VOID_HTML_TAGS, validateHtmlTags, buildUndoStack } = require('./stack');

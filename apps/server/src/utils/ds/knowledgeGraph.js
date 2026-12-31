@@ -1,15 +1,15 @@
 /**
- * 邻接表实现的知识库关联图（可选加分项）
+ * 就是把知识库里的人、事、文档连成一张“关系网”（邻接表存的图，答辩可选加分项）。
  *
- * 将联系人（contact）、事项脉络（topic）、参考资料（document）建模为无向关联图：
- * - contact:<email>  <-->  topic:<id>     （边：related_emails 包含该邮箱）
- * - contact:<email>  <-->  document:<id>  （边：文档标题/标签/正文提及该邮箱或来源邮件发件人）
- * - topic:<id>       <-->  document:<id>  （边：共享至少一个非空标签）
+ * 谁和谁会连上线：
+ * - 某个联系人参与了某件事 → 连线（participates_in）
+ * - 某件事和某篇文档有共同标签 → 连线（shared_tag）
+ * - 某篇文档里提到了某个联系人邮箱 → 连线（mentioned_in）
  *
- * 提供：
- * - BFS 多跳关联查询（复用 FifoQueue）
- * - BFS 最短关联路径（复用 FifoQueue）
- * - 非递归 DFS 连通分量划分（复用 Stack）
+ * 能干嘛（对应接口 GET /api/knowledge/graph）：
+ * 1. 查一个人/一件事往外数 1 步、2 步还能扯出哪些相关的人和文档（用队列做 BFS）；
+ * 2. 查两个实体之间最短要经过哪几个节点才能连上（用队列做 BFS 最短路径）；
+ * 3. 把互不相干的“小圈子”自动分成几组，比如课程设计一拨、读书会社团一拨（用栈做 DFS 连通分量）。
  */
 
 const { FifoQueue } = require('./fifoQueue');

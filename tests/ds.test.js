@@ -1,3 +1,9 @@
+/**
+ * 就是专门给 utils/ds/ 那套数据结构写的“体检脚本”（纯内存跑，不用连数据库）。
+ * 运行 node --test tests/ds.test.js 就能一键检查：链表淘汰、队列顺序、栈和 HTML 检查、
+ * 撤销栈、二分查找、小顶堆/归并排序、两棵树、还有图的搜索和连通分组是不是全都写对了。
+ */
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
